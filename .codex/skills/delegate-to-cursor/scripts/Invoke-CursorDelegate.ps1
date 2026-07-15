@@ -1,4 +1,4 @@
-[CmdletBinding(DefaultParameterSetName = 'Delegate')]
+﻿[CmdletBinding(DefaultParameterSetName = 'Delegate')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Delegate')]
     [ValidateNotNullOrEmpty()]
