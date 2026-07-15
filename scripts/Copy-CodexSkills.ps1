@@ -6,11 +6,19 @@ param(
     [switch]$NoBackup
 )
 
+# リポジトリのSkill・Cursorルール・公開済みツールだけを利用者プロファイルへ同期します。
+$scriptDirectory = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
+    # dot-sourcingなどでPSScriptRootが使えない場合も、実行中スクリプトの実体から求めます。
+    $scriptDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
+    throw 'Copy-CodexSkills.ps1 の配置ディレクトリを特定できません。ファイルとして実行してください。'
+}
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-
-# リポジトリのSkill・Cursorルール・公開済みツールだけを利用者プロファイルへ同期します。
-$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$repositoryRoot = [IO.Path]::GetFullPath((Join-Path -Path $scriptDirectory -ChildPath '..'))
 $sourceSkill = Join-Path $repositoryRoot '.codex\skills\delegate-to-cursor'
 $sourceCursorGuidance = Join-Path $repositoryRoot '.cursor\AGENTS.md'
 $toolSolution = Join-Path $repositoryRoot 'tools\CursorDelegate\CursorDelegate.sln'
