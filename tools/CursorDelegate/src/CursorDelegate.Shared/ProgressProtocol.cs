@@ -1,0 +1,57 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace CursorDelegate.Shared;
+
+/// <summary>進捗表示で利用するイベントの分類です。</summary>
+public enum ProgressKind
+{
+    Start,
+    Search,
+    Read,
+    Edit,
+    Write,
+    Execute,
+    Test,
+    Tool,
+    Message,
+    Warning,
+    Error,
+    Completed,
+    Failed
+}
+
+/// <summary>CLIから進捗ビューアへ送る、内部思考を含まない進捗イベントです。</summary>
+public sealed record ProgressEvent(
+    int ProtocolVersion,
+    long Sequence,
+    DateTimeOffset TimestampUtc,
+    ProgressKind Kind,
+    string Phase,
+    string Summary,
+    string? Detail,
+    bool IsTerminal);
+
+/// <summary>遅れて接続したビューアを現在状態へ追随させるスナップショットです。</summary>
+public sealed record ProgressSnapshot(
+    ProgressEvent? Current,
+    int ReadCount,
+    int ChangedCount,
+    IReadOnlyList<ProgressEvent> RecentEvents);
+
+/// <summary>Named Pipeで送受信する進捗メッセージです。</summary>
+public sealed record ProgressWireMessage(
+    string MessageType,
+    ProgressEvent? Event,
+    ProgressSnapshot? Snapshot);
+
+/// <summary>進捗プロトコルのJSON設定を一元管理します。</summary>
+public static class ProgressProtocol
+{
+    /// <summary>プロトコルのJSONシリアライザー設定です。</summary>
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+}

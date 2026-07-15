@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delegate to Cursor"
+  short_description: "Delegate bounded implementation to Cursor CLI"
+  default_prompt: "Use $delegate-to-cursor to plan this change, delegate its implementation to Cursor CLI, and review the result."
