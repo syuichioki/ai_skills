@@ -1,0 +1,91 @@
+---
+name: delegate-to-cursor
+description: Delegate bounded implementation work to Cursor CLI after Codex has investigated the codebase and prepared an Implementation Brief. Codex remains responsible for design, review, and final validation.
+---
+
+# Delegate to Cursor
+
+Codex owns investigation, design decisions, delegation boundaries, and review. Cursor is a sequential implementation worker. Do not let Codex and Cursor edit the same checkout at the same time.
+
+## Prerequisites
+
+Use Cursor's dedicated `agent` command, not the desktop application's `cursor` launcher. Before delegation, confirm the CLI is available and authenticated:
+
+```powershell
+agent --version
+agent status
+```
+
+If authentication is unavailable, ask the user to run `agent login` in their own terminal and complete the browser flow. Never request, display, or pass API keys, tokens, or browser credentials.
+
+## Implementation Brief
+
+After the repository investigation and the design are complete, create an `implementation-brief.md` under a new task directory in:
+
+```text
+%USERPROFILE%\.codex\delegations\<task-id>\
+```
+
+Do not default to creating `docs/implementation-plan.md` in the target repository. The Brief is a compact transfer of confirmed context, not a raw research dump. It must contain these headings:
+
+```markdown
+# Cursor Implementation Brief
+
+## Objective
+## Confirmed Findings
+## Design Decisions
+## Relevant Files
+## Implementation Steps
+## Constraints
+## Reference Implementations
+## Must Verify Before Editing
+## Do Not Re-investigate Unless Inconsistent
+## Verification Commands
+## Completion Criteria
+```
+
+Include only decisions, current facts, references, and checks that Cursor needs. If a material design decision remains open, resolve it with the user before delegation.
+
+## Safe delegation workflow
+
+1. Investigate the target repository and applicable `AGENTS.md` instructions. Use the repository's configured semantic analysis tools and verify uncertain external APIs before making the design decision.
+2. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file in `Relevant Files`.
+3. Run `git status --short`. If an intended modified file already has staged or unstaged changes, do not delegate directly into that checkout. Ask for direction or use a clean worktree; unrelated existing changes may remain but must be recorded in the artifact baseline.
+4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The script streams readable lines there, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live.
+5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
+6. After Cursor exits, review `cursor-result.md`, the baseline and after Git snapshots, `git diff`, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change.
+7. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
+
+## Invoke Cursor
+
+Run the bundled script from the Skill directory:
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Invoke-CursorDelegate.ps1" `
+  -Workspace "C:\path\to\repository" `
+  -BriefPath "$env:USERPROFILE\.codex\delegations\<task-id>\implementation-brief.md"
+```
+
+`-PlanPath` remains a compatibility alias for `-BriefPath`. The script defaults to `composer-2.5`, creates a unique artifact directory, and deletes only artifact directories older than seven days. Use `-VerboseEvents` to include completed tool events. `-Mode plan` and `-Mode ask` are read-only Cursor modes intended for validation or investigation. Use `-Model "<available-model-id>"` only after `-ListModels` has confirmed the model. Use `-UseWorktree` only when the repository setup supports an isolated Cursor worktree.
+
+The artifact directory contains:
+
+```text
+implementation-brief.md
+cursor-raw.jsonl
+cursor-stderr.log
+cursor-command.txt
+cursor-result.md
+git-status-before.txt
+git-status-after.txt
+git-diff-before.stat.txt
+git-diff-after.stat.txt
+```
+
+## Review checklist
+
+- Confirm the actual diff matches the Brief and repository rules.
+- Compare Git state before and after delegation; identify changes outside the requested scope.
+- Confirm build/test evidence and distinguish source failures from environment failures such as locked outputs.
+- Check affected symbols with the repository's configured analysis tools after edits.
+- Report the Cursor exit code, reviewed diff, validation commands and results, artifact path, and any unverified areas.
