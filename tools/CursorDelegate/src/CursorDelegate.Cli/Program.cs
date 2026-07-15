@@ -1,0 +1,422 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using CursorDelegate.Shared;
+
+namespace CursorDelegate.Cli;
+
+/// <summary>Cursor CLIを実行し、端末とWPFビューアへ同じ事実ベース進捗を配信します。</summary>
+public static class Program
+{
+    private const int ProgressViewerFailureExitCode = 70;
+
+    /// <summary>CLIエントリポイントです。</summary>
+    public static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            var parsed = CommandLineParser.Parse(args);
+            if (parsed.ListModels)
+            {
+                return await RunListModelsAsync(parsed.CursorCommand).ConfigureAwait(false);
+            }
+            return await RunDelegationAsync(parsed.Options!).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunDelegationAsync(DelegateOptions options)
+    {
+        var workspace = Path.GetFullPath(options.Workspace);
+        var briefPath = Path.GetFullPath(options.BriefPath);
+        if (!Directory.Exists(workspace))
+        {
+            throw new DirectoryNotFoundException($"Workspace '{workspace}' はディレクトリではありません。");
+        }
+        if (!File.Exists(briefPath))
+        {
+            throw new FileNotFoundException("Implementation Briefが見つかりません。", briefPath);
+        }
+
+        var artifactRoot = Path.GetFullPath(options.ArtifactRoot);
+        Directory.CreateDirectory(artifactRoot);
+        ClearExpiredArtifacts(artifactRoot);
+        var artifactPath = Path.Combine(artifactRoot, options.TaskId);
+        if (Directory.Exists(artifactPath))
+        {
+            throw new InvalidOperationException($"成果物ディレクトリは既に存在します: {artifactPath}");
+        }
+        Directory.CreateDirectory(artifactPath);
+        File.Copy(briefPath, Path.Combine(artifactPath, "implementation-brief.md"));
+
+        var beforeStatus = await SaveGitSnapshotAsync(workspace, artifactPath, "before").ConfigureAwait(false);
+        var state = new CursorRunState();
+        var sequence = 0L;
+        var terminalSent = false;
+        ProgressKind? terminalKind = null;
+        await using var publisher = new ProgressPipePublisher($"CursorDelegate.{options.TaskId}.{Guid.NewGuid():N}");
+        var viewer = StartProgressViewer(options, publisher.PipeName, artifactPath);
+
+        void Emit(ProgressKind kind, string phase, string summary, string? detail, bool isTerminal)
+        {
+            var progressEvent = new ProgressEvent(1, Interlocked.Increment(ref sequence), DateTimeOffset.UtcNow, kind, phase, summary, detail, isTerminal);
+            publisher.Publish(progressEvent);
+            terminalSent |= isTerminal;
+            if (isTerminal) { terminalKind = kind; }
+            Console.WriteLine(ToConsoleLine(progressEvent));
+        }
+
+        var startedAt = DateTimeOffset.UtcNow;
+        var cursorExitCode = 1;
+        Exception? delegationException = null;
+        try
+        {
+            Emit(ProgressKind.Start, "開始", "成果物を作成しました", artifactPath, false);
+            if (!viewer.Started)
+            {
+                Emit(ProgressKind.Warning, "進捗表示", "WPF進捗ビューアを起動できませんでした", viewer.Error, false);
+            }
+
+            var invocation = ResolveCursorInvocation(options.CursorCommand);
+            var prompt = CreateDelegationPrompt(Path.Combine(artifactPath, "implementation-brief.md"), options.AdditionalInstructions);
+            var cursorArguments = CreateCursorArguments(options, workspace, prompt);
+            var commandLine = string.Join(' ', new[] { invocation.DisplayName }.Concat(cursorArguments.Take(cursorArguments.Count - 1)).Append("[delegation prompt]"));
+            await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-command.txt"), commandLine, new UTF8Encoding(false)).ConfigureAwait(false);
+
+            Emit(ProgressKind.Start, "開始", "Cursor実装委譲を開始しました", options.Model, false);
+            cursorExitCode = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit).ConfigureAwait(false);
+            if (!terminalSent)
+            {
+                var kind = cursorExitCode == 0 ? ProgressKind.Completed : ProgressKind.Failed;
+                Emit(kind, kind == ProgressKind.Completed ? "完了" : "失敗", cursorExitCode == 0 ? "Cursorプロセスが正常終了しました" : "Cursorプロセスが失敗しました", $"終了コード: {cursorExitCode}", true);
+            }
+        }
+        catch (Exception exception)
+        {
+            delegationException = exception;
+            cursorExitCode = 1;
+            if (!terminalSent)
+            {
+                Emit(ProgressKind.Failed, "失敗", "Cursor委譲を開始または実行できませんでした", exception.Message, true);
+            }
+            await File.WriteAllTextAsync(Path.Combine(artifactPath, "delegate-error.txt"), exception.ToString(), new UTF8Encoding(false)).ConfigureAwait(false);
+            Console.Error.WriteLine(exception.Message);
+        }
+
+        var endedAt = DateTimeOffset.UtcNow;
+        var afterStatus = await SaveGitSnapshotAsync(workspace, artifactPath, "after").ConfigureAwait(false);
+        await WriteCursorResultAsync(artifactPath, workspace, options, startedAt, endedAt, cursorExitCode, state, beforeStatus, afterStatus).ConfigureAwait(false);
+
+        var viewerResult = await ConfirmProgressViewerAsync(options.ProgressTestMode, viewer).ConfigureAwait(false);
+        var finalExitCode = cursorExitCode != 0
+            ? cursorExitCode
+            : options.ProgressTestMode && (!viewer.Started || !viewerResult.Closed || viewerResult.TimedOut)
+                ? ProgressViewerFailureExitCode
+                : delegationException is null ? 0 : 1;
+        if (options.ProgressTestMode)
+        {
+            await WriteProgressTestResultAsync(artifactPath, cursorExitCode, finalExitCode, viewer, viewerResult, terminalSent, terminalKind).ConfigureAwait(false);
+        }
+
+        Console.WriteLine($"[Cursor][ARTIFACTS] {artifactPath}");
+        return finalExitCode;
+    }
+
+    private static async Task<int> RunListModelsAsync(string cursorCommand)
+    {
+        var invocation = ResolveCursorInvocation(cursorCommand);
+        return await RunPassthroughAsync(invocation, ["--list-models"]).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<string> CreateCursorArguments(DelegateOptions options, string workspace, string prompt)
+    {
+        var arguments = new List<string> { "--workspace", workspace, "--trust", "--print", "--output-format", "stream-json", "--stream-partial-output" };
+        if (options.Mode != "default") { arguments.AddRange(["--mode", options.Mode]); }
+        if (!string.IsNullOrWhiteSpace(options.Model)) { arguments.AddRange(["--model", options.Model]); }
+        if (options.UseWorktree)
+        {
+            arguments.Add("--worktree");
+            if (!string.IsNullOrWhiteSpace(options.WorktreeName)) { arguments.Add(options.WorktreeName); }
+        }
+        if (options.Force) { arguments.Add("--force"); }
+        if (options.DisableSandbox) { arguments.AddRange(["--sandbox", "disabled"]); }
+        arguments.Add(prompt);
+        return arguments;
+    }
+
+    private static string CreateDelegationPrompt(string artifactBriefPath, string? additionalInstructions)
+    {
+        var prompt = $"""
+[CODEX_DELEGATED_TASK]
+
+You are the implementation worker. Read and follow the approved Cursor Implementation Brief at:
+{artifactBriefPath}
+
+The brief is supplied as approved read-only context. Work only in the supplied workspace. Implement the brief, run its verification commands, and make only straightforward fixes for failures caused by your changes. Do not alter the brief, redefine requirements, make unplanned architectural decisions, commit, push, or modify files outside the workspace.
+
+At the end, report in Japanese using these headings: Changed Files, Commands and Results, Deviations from Brief, Issues / Uncertainties.
+""";
+        return string.IsNullOrWhiteSpace(additionalInstructions) ? prompt : $"{prompt}\nAdditional approved instructions:\n{additionalInstructions}";
+    }
+
+    private static async Task<int> RunCursorAsync(
+        ProcessInvocation invocation,
+        IReadOnlyList<string> cursorArguments,
+        string artifactPath,
+        CursorRunState state,
+        bool verboseEvents,
+        Action<ProgressKind, string, string, string?, bool> emit)
+    {
+        var startInfo = CreateStartInfo(invocation, cursorArguments);
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start()) { throw new InvalidOperationException("Cursorプロセスを開始できませんでした。"); }
+
+        await using var rawWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-raw.jsonl"), false, new UTF8Encoding(false));
+        await using var stderrWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-stderr.log"), false, new UTF8Encoding(false));
+        var stdoutTask = PumpLinesAsync(process.StandardOutput, async line =>
+        {
+            await rawWriter.WriteLineAsync(line).ConfigureAwait(false);
+            await rawWriter.FlushAsync().ConfigureAwait(false);
+            foreach (var item in CursorEventFormatter.ParseStdout(line, state, verboseEvents))
+            {
+                emit(item.Kind, item.Phase, item.Summary, item.Detail, item.IsTerminal);
+            }
+        });
+        var stderrTask = PumpLinesAsync(process.StandardError, async line =>
+        {
+            await stderrWriter.WriteLineAsync(line).ConfigureAwait(false);
+            await stderrWriter.FlushAsync().ConfigureAwait(false);
+            var item = CursorEventFormatter.ParseStderr(line);
+            emit(item.Kind, item.Phase, item.Summary, item.Detail, item.IsTerminal);
+        });
+        await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync()).ConfigureAwait(false);
+        return process.ExitCode;
+    }
+
+    private static async Task PumpLinesAsync(StreamReader reader, Func<string, Task> handleLine)
+    {
+        string? line;
+        while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) is not null)
+        {
+            await handleLine(line).ConfigureAwait(false);
+        }
+    }
+
+    private static ProgressViewerProcess StartProgressViewer(DelegateOptions options, string pipeName, string artifactPath)
+    {
+        var executable = options.ProgressExecutable ?? Path.Combine(AppContext.BaseDirectory, "CursorDelegate.Progress.exe");
+        if (!File.Exists(executable))
+        {
+            return new ProgressViewerProcess(null, false, $"ビューア実行ファイルが見つかりません: {executable}");
+        }
+        try
+        {
+            var startInfo = new ProcessStartInfo(executable) { UseShellExecute = true };
+            startInfo.ArgumentList.Add("--pipe");
+            startInfo.ArgumentList.Add(pipeName);
+            startInfo.ArgumentList.Add("--artifact-path");
+            startInfo.ArgumentList.Add(artifactPath);
+            if (options.ProgressTestMode)
+            {
+                startInfo.ArgumentList.Add("--auto-close-seconds");
+                startInfo.ArgumentList.Add("2");
+            }
+            return new ProgressViewerProcess(Process.Start(startInfo), true, null);
+        }
+        catch (Exception exception)
+        {
+            return new ProgressViewerProcess(null, false, exception.Message);
+        }
+    }
+
+    private static async Task<ProgressViewerCloseResult> ConfirmProgressViewerAsync(bool testMode, ProgressViewerProcess viewer)
+    {
+        if (!testMode || !viewer.Started || viewer.Process is null)
+        {
+            return new ProgressViewerCloseResult(false, false);
+        }
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await viewer.Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            return new ProgressViewerCloseResult(true, false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new ProgressViewerCloseResult(false, true);
+        }
+        finally
+        {
+            viewer.Process.Dispose();
+        }
+    }
+
+    private static async Task WriteProgressTestResultAsync(string artifactPath, int cursorExitCode, int cliExitCode, ProgressViewerProcess viewer, ProgressViewerCloseResult result, bool terminalSent, ProgressKind? terminalKind)
+    {
+        var document = new
+        {
+            cursorExitCode,
+            cliExitCode,
+            viewerStarted = viewer.Started,
+            viewerClosed = result.Closed,
+            viewerCloseTimedOut = result.TimedOut,
+            terminalEventSent = terminalSent,
+            terminalKind = terminalKind?.ToString(),
+            viewerError = viewer.Error
+        };
+        await File.WriteAllTextAsync(Path.Combine(artifactPath, "progress-test-result.json"), JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false)).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> SaveGitSnapshotAsync(string workspace, string artifactPath, string suffix)
+    {
+        var isRepository = (await RunCaptureAsync("git", ["-C", workspace, "rev-parse", "--is-inside-work-tree"]).ConfigureAwait(false)).Trim() == "true";
+        if (!isRepository)
+        {
+            await File.WriteAllTextAsync(Path.Combine(artifactPath, $"git-status-{suffix}.txt"), "Git repository was not detected.", new UTF8Encoding(false)).ConfigureAwait(false);
+            return null;
+        }
+        var status = await RunCaptureAsync("git", ["-C", workspace, "status", "--porcelain=v1", "--branch"]).ConfigureAwait(false);
+        var stat = await RunCaptureAsync("git", ["-C", workspace, "diff", "--no-ext-diff", "--stat"]).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(artifactPath, $"git-status-{suffix}.txt"), status, new UTF8Encoding(false)).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(artifactPath, $"git-diff-{suffix}.stat.txt"), stat, new UTF8Encoding(false)).ConfigureAwait(false);
+        return status;
+    }
+
+    private static async Task WriteCursorResultAsync(string artifactPath, string workspace, DelegateOptions options, DateTimeOffset startedAt, DateTimeOffset endedAt, int exitCode, CursorRunState state, string? beforeStatus, string? afterStatus)
+    {
+        var difference = beforeStatus is null || afterStatus is null ? "Git repository was not detected." :
+            string.Join(Environment.NewLine, afterStatus.Split('\n').Except(beforeStatus.Split('\n')));
+        if (string.IsNullOrWhiteSpace(difference)) { difference = "No git-status line changed from the baseline."; }
+        var content = $"""
+# Cursor Implementation Result
+
+## Execution
+
+- Workspace: {workspace}
+- Model: {options.Model}
+- Started: {startedAt:O}
+- Ended: {endedAt:O}
+- Exit code: {exitCode}
+- JSON parse warnings: {state.ParseFailures}
+
+## Cursor Result
+
+{state.FinalResult ?? "Cursor did not emit a result event."}
+
+## Cursor Final Message
+
+{state.FinalMessage ?? "Cursor did not emit a final assistant message."}
+
+## Git Status Difference From Baseline
+
+~~~text
+{difference}
+~~~
+""";
+        await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-result.md"), content, new UTF8Encoding(false)).ConfigureAwait(false);
+    }
+
+    private static void ClearExpiredArtifacts(string artifactRoot)
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-7);
+        foreach (var directory in Directory.EnumerateDirectories(artifactRoot))
+        {
+            var info = new DirectoryInfo(directory);
+            if (info.LastWriteTimeUtc >= cutoff || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { continue; }
+            Directory.Delete(directory, true);
+            Console.WriteLine($"[Cursor][CLEANUP] 7日を超えた成果物を削除しました: {info.Name}");
+        }
+    }
+
+    private static async Task<string> RunCaptureAsync(string fileName, IReadOnlyList<string> arguments)
+    {
+        var startInfo = new ProcessStartInfo(fileName) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments) { startInfo.ArgumentList.Add(argument); }
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"{fileName}を開始できませんでした。");
+        var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        return output;
+    }
+
+    private static async Task<int> RunPassthroughAsync(ProcessInvocation invocation, IReadOnlyList<string> arguments)
+    {
+        using var process = new Process { StartInfo = CreateStartInfo(invocation, arguments) };
+        process.Start();
+        var stdout = PumpLinesAsync(process.StandardOutput, line => { Console.Out.WriteLine(line); return Task.CompletedTask; });
+        var stderr = PumpLinesAsync(process.StandardError, line => { Console.Error.WriteLine(line); return Task.CompletedTask; });
+        await Task.WhenAll(stdout, stderr, process.WaitForExitAsync()).ConfigureAwait(false);
+        return process.ExitCode;
+    }
+
+    private static ProcessStartInfo CreateStartInfo(ProcessInvocation invocation, IReadOnlyList<string> arguments)
+    {
+        var startInfo = new ProcessStartInfo(invocation.FileName)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false)
+        };
+        foreach (var prefix in invocation.PrefixArguments) { startInfo.ArgumentList.Add(prefix); }
+        foreach (var argument in arguments) { startInfo.ArgumentList.Add(argument); }
+        return startInfo;
+    }
+
+    private static ProcessInvocation ResolveCursorInvocation(string command)
+    {
+        var resolved = File.Exists(command) ? Path.GetFullPath(command) : FindOnPath(command);
+        if (resolved is null) { throw new FileNotFoundException($"Cursor CLI command '{command}' が見つかりません。"); }
+        if (Path.GetExtension(resolved).Equals(".ps1", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ProcessInvocation("pwsh", ["-NoProfile", "-File", resolved], resolved);
+        }
+        if (Path.GetExtension(resolved).Equals(".cmd", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(resolved).Equals(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ProcessInvocation("cmd.exe", ["/d", "/c", resolved], resolved);
+        }
+        return new ProcessInvocation(resolved, [], resolved);
+    }
+
+    private static string? FindOnPath(string command)
+    {
+        var extensions = Path.HasExtension(command) ? new[] { string.Empty } : new[] { ".exe", ".ps1", ".cmd", ".bat", string.Empty };
+        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var extension in extensions)
+            {
+                var candidate = Path.Combine(directory.Trim('"'), command + extension);
+                if (File.Exists(candidate)) { return candidate; }
+            }
+        }
+        return null;
+    }
+
+    private static string ToConsoleLine(ProgressEvent progressEvent)
+    {
+        var label = progressEvent.Kind switch
+        {
+            ProgressKind.Start => "START",
+            ProgressKind.Search => "SEARCH",
+            ProgressKind.Read => "READ",
+            ProgressKind.Edit => "EDIT",
+            ProgressKind.Write => "WRITE",
+            ProgressKind.Execute => "EXEC",
+            ProgressKind.Test => "TEST",
+            ProgressKind.Warning => "WARNING",
+            ProgressKind.Error => "ERROR",
+            ProgressKind.Completed => "DONE",
+            ProgressKind.Failed => "FAIL",
+            _ => "TOOL"
+        };
+        return $"[Cursor][{label}] {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : $": {progressEvent.Detail}")}";
+    }
+
+    private sealed record ProcessInvocation(string FileName, IReadOnlyList<string> PrefixArguments, string DisplayName);
+    private sealed record ProgressViewerProcess(Process? Process, bool Started, string? Error);
+    private sealed record ProgressViewerCloseResult(bool Closed, bool TimedOut);
+}
