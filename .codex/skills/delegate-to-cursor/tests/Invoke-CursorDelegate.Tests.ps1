@@ -1,4 +1,4 @@
-$scriptPath = Join-Path $PSScriptRoot '..\scripts\Invoke-CursorDelegate.ps1'
+﻿$scriptPath = Join-Path $PSScriptRoot '..\scripts\Invoke-CursorDelegate.ps1'
 
 Describe 'Invoke-CursorDelegate wrapper' {
     It 'PowerShell構文を解析できる' {
