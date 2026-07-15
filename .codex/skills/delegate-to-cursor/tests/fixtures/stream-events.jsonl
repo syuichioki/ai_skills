@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","model":"Composer 2.5"}
+{"type":"thinking","subtype":"delta","text":"Inspecting files"}
+{"type":"tool_call","subtype":"started","tool_call":{"globToolCall":{"args":{"targetDirectory":"C:\\sample","globPattern":"*.sln"}}}}
+{"type":"tool_call","subtype":"completed","tool_call":{"globToolCall":{"args":{"targetDirectory":"C:\\sample","globPattern":"*.sln"}}}}
+{"type":"tool_call","subtype":"started","tool_call":{"mysteryToolCall":{"args":{}}}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"実装"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"実装が完了しました。"}]}}
+{"type":"result","subtype":"success","result":"実装が完了しました。"}
