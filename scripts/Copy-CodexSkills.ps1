@@ -9,22 +9,35 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# リポジトリに保存した委譲SkillとCursorルールだけを、利用者プロファイルへ同期します。
+# リポジトリのSkill・Cursorルール・公開済みツールだけを利用者プロファイルへ同期します。
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $sourceSkill = Join-Path $repositoryRoot '.codex\skills\delegate-to-cursor'
 $sourceCursorGuidance = Join-Path $repositoryRoot '.cursor\AGENTS.md'
+$toolSolution = Join-Path $repositoryRoot 'tools\CursorDelegate\CursorDelegate.sln'
+$toolCliProject = Join-Path $repositoryRoot 'tools\CursorDelegate\src\CursorDelegate.Cli\CursorDelegate.Cli.csproj'
+$toolProgressProject = Join-Path $repositoryRoot 'tools\CursorDelegate\src\CursorDelegate.Progress\CursorDelegate.Progress.csproj'
 $destinationSkillRoot = Join-Path $DestinationRoot '.codex\skills'
 $destinationSkill = Join-Path $destinationSkillRoot 'delegate-to-cursor'
 $destinationCursorGuidance = Join-Path $DestinationRoot '.cursor\AGENTS.md'
+$destinationTool = Join-Path $DestinationRoot '.codex\tools\cursor-delegate'
 
-if (-not (Test-Path -LiteralPath $sourceSkill -PathType Container)) {
-    throw "Skill source was not found: $sourceSkill"
+foreach ($requiredPath in @($sourceSkill, $sourceCursorGuidance, $toolSolution, $toolCliProject, $toolProgressProject)) {
+    if (-not (Test-Path -LiteralPath $requiredPath)) {
+        throw "Required source was not found: $requiredPath"
+    }
 }
-if (-not (Test-Path -LiteralPath $sourceCursorGuidance -PathType Leaf)) {
-    throw "Cursor guidance source was not found: $sourceCursorGuidance"
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw 'dotnet SDK 10 is required to publish CursorDelegate. Install the .NET 10 SDK and retry.'
+}
+if (-not ((& dotnet --list-sdks) -match '^10\.')) {
+    throw 'dotnet SDK 10 is required to publish CursorDelegate. Install the .NET 10 SDK and retry.'
+}
+if (-not ((& dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')) {
+    throw '.NET 10 Windows Desktop Runtime is required to run CursorDelegate.Progress. Install it and retry.'
 }
 
 $backupRoot = Join-Path $DestinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$stagingRoot = Join-Path ([IO.Path]::GetTempPath()) ('cursor-delegate-publish-' + [guid]::NewGuid().ToString('N'))
 
 function Backup-ExistingItem {
     param(
@@ -37,28 +50,41 @@ function Backup-ExistingItem {
     }
 
     $backupPath = Join-Path $backupRoot $RelativeBackupPath
-    $backupParent = Split-Path -Parent $backupPath
-    New-Item -ItemType Directory -Force -Path $backupParent | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $backupPath) | Out-Null
     Copy-Item -LiteralPath $SourcePath -Destination $backupPath -Recurse -Force
 }
 
-if ($PSCmdlet.ShouldProcess($DestinationRoot, 'Copy Codex delegate-to-cursor Skill and Cursor guidance')) {
-    # 置換前に対象だけをバックアップし、他の個人SkillやCursor設定には触れません。
-    Backup-ExistingItem -SourcePath $destinationSkill -RelativeBackupPath '.codex\skills\delegate-to-cursor'
-    Backup-ExistingItem -SourcePath $destinationCursorGuidance -RelativeBackupPath '.cursor\AGENTS.md'
+if ($PSCmdlet.ShouldProcess($DestinationRoot, 'Publish and copy Codex delegate-to-cursor Skill, Cursor guidance, and progress viewer')) {
+    try {
+        # 先に一時領域へ公開し、ビルド失敗時に既存のローカルツールを壊しません。
+        New-Item -ItemType Directory -Force -Path $stagingRoot | Out-Null
+        & dotnet publish $toolCliProject -c Release -r win-x64 --self-contained false -o $stagingRoot --nologo
+        if ($LASTEXITCODE -ne 0) { throw "CursorDelegate CLI publish failed with exit code $LASTEXITCODE." }
+        & dotnet publish $toolProgressProject -c Release -r win-x64 --self-contained false -o $stagingRoot --nologo
+        if ($LASTEXITCODE -ne 0) { throw "CursorDelegate Progress publish failed with exit code $LASTEXITCODE." }
 
-    New-Item -ItemType Directory -Force -Path $destinationSkillRoot | Out-Null
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationCursorGuidance) | Out-Null
-    if (Test-Path -LiteralPath $destinationSkill) {
-        Remove-Item -LiteralPath $destinationSkill -Recurse -Force
+        # 置換前に対象だけをバックアップし、他の個人SkillやCursor設定には触れません。
+        Backup-ExistingItem -SourcePath $destinationSkill -RelativeBackupPath '.codex\skills\delegate-to-cursor'
+        Backup-ExistingItem -SourcePath $destinationCursorGuidance -RelativeBackupPath '.cursor\AGENTS.md'
+        Backup-ExistingItem -SourcePath $destinationTool -RelativeBackupPath '.codex\tools\cursor-delegate'
+
+        New-Item -ItemType Directory -Force -Path $destinationSkillRoot | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationCursorGuidance) | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationTool) | Out-Null
+        if (Test-Path -LiteralPath $destinationSkill) { Remove-Item -LiteralPath $destinationSkill -Recurse -Force }
+        if (Test-Path -LiteralPath $destinationTool) { Remove-Item -LiteralPath $destinationTool -Recurse -Force }
+
+        Copy-Item -LiteralPath $sourceSkill -Destination $destinationSkill -Recurse -Force
+        Copy-Item -LiteralPath $sourceCursorGuidance -Destination $destinationCursorGuidance -Force
+        Copy-Item -LiteralPath $stagingRoot -Destination $destinationTool -Recurse -Force
+
+        if (-not $NoBackup) { Write-Host "Backup created: $backupRoot" }
+        Write-Host "Codex Skill copied: $destinationSkill"
+        Write-Host "Cursor guidance copied: $destinationCursorGuidance"
+        Write-Host "Cursor delegate tools copied: $destinationTool"
     }
-
-    Copy-Item -LiteralPath $sourceSkill -Destination $destinationSkill -Recurse -Force
-    Copy-Item -LiteralPath $sourceCursorGuidance -Destination $destinationCursorGuidance -Force
-
-    if (-not $NoBackup) {
-        Write-Host "Backup created: $backupRoot"
+    finally {
+        # 公開物は一時領域だけに置き、例外時も次回同期へ影響させません。
+        if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force }
     }
-    Write-Host "Codex Skill copied: $destinationSkill"
-    Write-Host "Cursor guidance copied: $destinationCursorGuidance"
 }

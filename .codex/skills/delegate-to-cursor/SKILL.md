@@ -51,7 +51,7 @@ Include only decisions, current facts, references, and checks that Cursor needs.
 1. Investigate the target repository and applicable `AGENTS.md` instructions. Use the repository's configured semantic analysis tools and verify uncertain external APIs before making the design decision.
 2. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file in `Relevant Files`.
 3. Run `git status --short`. If an intended modified file already has staged or unstaged changes, do not delegate directly into that checkout. Ask for direction or use a clean worktree; unrelated existing changes may remain but must be recorded in the artifact baseline.
-4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The script streams readable lines there, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live.
+4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The C# CLI streams readable lines there, starts a small always-on-top WPF progress viewer, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live. Closing the viewer never interrupts Cursor.
 5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
 6. After Cursor exits, review `cursor-result.md`, the baseline and after Git snapshots, `git diff`, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change.
 7. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
@@ -68,6 +68,8 @@ Run the bundled script from the Skill directory:
 
 `-PlanPath` remains a compatibility alias for `-BriefPath`. The script defaults to `composer-2.5`, creates a unique artifact directory, and deletes only artifact directories older than seven days. Use `-VerboseEvents` to include completed tool events. `-Mode plan` and `-Mode ask` are read-only Cursor modes intended for validation or investigation. Use `-Model "<available-model-id>"` only after `-ListModels` has confirmed the model. Use `-UseWorktree` only when the repository setup supports an isolated Cursor worktree.
 
+Use `-ProgressTestMode` only for automated verification of the viewer. It does not change Cursor's `-Mode`: after a terminal Cursor event, the viewer shows the result for two seconds, closes itself, and the CLI waits up to ten seconds for that close. A successful Cursor run returns `0` only when the viewer close is confirmed; an unconfirmed viewer close returns `70`. Cursor failures retain their own nonzero exit code. The artifact directory contains `progress-test-result.json` with both outcomes.
+
 The artifact directory contains:
 
 ```text
@@ -80,6 +82,7 @@ git-status-before.txt
 git-status-after.txt
 git-diff-before.stat.txt
 git-diff-after.stat.txt
+progress-test-result.json (only with -ProgressTestMode)
 ```
 
 ## Review checklist
