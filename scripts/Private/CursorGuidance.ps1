@@ -3,6 +3,74 @@ Set-StrictMode -Version Latest
 $script:CursorGuidanceStartMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_START -->'
 $script:CursorGuidanceEndMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->'
 $script:CursorGuidanceHeadingPattern = '(?m)^\s{0,3}#{1,6}\s+Codex委譲モード\s*$'
+$script:CodexCursorDelegationStartMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->'
+$script:CodexCursorDelegationEndMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->'
+function New-MarkdownLegacySectionPattern {
+    param([Parameter(Mandatory)][string]$HeadingTitlePattern)
+
+    $branches = foreach ($level in 1..6) {
+        $headingHashes = '#' * $level
+        $boundaryParts = foreach ($boundaryLevel in 1..$level) {
+            ('#' * $boundaryLevel) + '(?!\#)'
+        }
+        $boundary = $boundaryParts -join '|'
+        "^[ \t]{0,3}$headingHashes\s+$HeadingTitlePattern\s*`$.*?(?=^[ \t]{0,3}(?:$boundary)\s+|\z)"
+    }
+
+    return '(?ims)(?:' + ($branches -join '|') + ')'
+}
+
+$script:CodexCursorDelegationLegacySectionPattern = New-MarkdownLegacySectionPattern -HeadingTitlePattern '(?:Cursor implementation delegation|Cursor への実装委譲)'
+
+function Get-ManagedGuidanceMergeResult {
+    param(
+        [Parameter(Mandatory)][string]$SourceContent,
+        [AllowEmptyString()][string]$ExistingContent = '',
+        [bool]$DestinationExists,
+        [Parameter(Mandatory)][string]$StartMarker,
+        [Parameter(Mandatory)][string]$EndMarker,
+        [string]$LegacySectionPattern,
+        [ValidateSet('Replace', 'Skip', 'None')][string]$LegacySectionAction = 'None'
+    )
+
+    $sourceStartCount = [regex]::Matches($SourceContent, [regex]::Escape($StartMarker)).Count
+    $sourceEndCount = [regex]::Matches($SourceContent, [regex]::Escape($EndMarker)).Count
+    if ($sourceStartCount -ne 1 -or $sourceEndCount -ne 1) {
+        throw 'Source guidance must contain exactly one start marker and one end marker.'
+    }
+
+    $sourceBlock = $SourceContent.Trim()
+    if (-not $DestinationExists) {
+        return [pscustomobject]@{ Action = 'Create'; Content = $sourceBlock }
+    }
+
+    $startCount = [regex]::Matches($ExistingContent, [regex]::Escape($StartMarker)).Count
+    $endCount = [regex]::Matches($ExistingContent, [regex]::Escape($EndMarker)).Count
+    if ($startCount -ne $endCount -or $startCount -gt 1) {
+        throw 'Global AGENTS.md has malformed managed guidance markers.'
+    }
+    if ($startCount -eq 1) {
+        $pattern = '(?s)' + [regex]::Escape($StartMarker) + '.*?' + [regex]::Escape($EndMarker)
+        return [pscustomobject]@{
+            Action = 'Replace'
+            Content = [regex]::Replace($ExistingContent, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $sourceBlock }, 1)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LegacySectionPattern) -and [regex]::IsMatch($ExistingContent, $LegacySectionPattern)) {
+        if ($LegacySectionAction -eq 'Skip') {
+            return [pscustomobject]@{ Action = 'Skip'; Content = $null }
+        }
+        if ($LegacySectionAction -eq 'Replace') {
+            return [pscustomobject]@{
+                Action = 'Migrate'
+                Content = [regex]::Replace($ExistingContent, $LegacySectionPattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $sourceBlock }, 1)
+            }
+        }
+    }
+
+    $prefix = if ([string]::IsNullOrWhiteSpace($ExistingContent)) { '' } else { $ExistingContent.TrimEnd() + [Environment]::NewLine + [Environment]::NewLine }
+    return [pscustomobject]@{ Action = 'Append'; Content = $prefix + $sourceBlock + [Environment]::NewLine }
+}
 
 function Get-CursorGuidanceMergeResult {
     param(
@@ -11,33 +79,19 @@ function Get-CursorGuidanceMergeResult {
         [bool]$DestinationExists
     )
 
-    $sourceStartCount = [regex]::Matches($SourceContent, [regex]::Escape($script:CursorGuidanceStartMarker)).Count
-    $sourceEndCount = [regex]::Matches($SourceContent, [regex]::Escape($script:CursorGuidanceEndMarker)).Count
-    if ($sourceStartCount -ne 1 -or $sourceEndCount -ne 1) {
-        throw 'Source Cursor guidance must contain exactly one start marker and one end marker.'
-    }
+    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
+        -StartMarker $script:CursorGuidanceStartMarker -EndMarker $script:CursorGuidanceEndMarker `
+        -LegacySectionPattern $script:CursorGuidanceHeadingPattern -LegacySectionAction Skip
+}
 
-    $sourceBlock = $SourceContent.Trim()
-    if (-not $DestinationExists) {
-        return [pscustomobject]@{ Action = 'Create'; Content = $sourceBlock }
-    }
+function Get-CodexCursorDelegationGuidanceMergeResult {
+    param(
+        [Parameter(Mandatory)][string]$SourceContent,
+        [AllowEmptyString()][string]$ExistingContent = '',
+        [bool]$DestinationExists
+    )
 
-    $startCount = [regex]::Matches($ExistingContent, [regex]::Escape($script:CursorGuidanceStartMarker)).Count
-    $endCount = [regex]::Matches($ExistingContent, [regex]::Escape($script:CursorGuidanceEndMarker)).Count
-    if ($startCount -ne $endCount -or $startCount -gt 1) {
-        throw 'Global AGENTS.md has malformed Codex delegation markers.'
-    }
-    if ($startCount -eq 1) {
-        $pattern = '(?s)' + [regex]::Escape($script:CursorGuidanceStartMarker) + '.*?' + [regex]::Escape($script:CursorGuidanceEndMarker)
-        return [pscustomobject]@{
-            Action = 'Replace'
-            Content = [regex]::Replace($ExistingContent, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $sourceBlock }, 1)
-        }
-    }
-    if ([regex]::IsMatch($ExistingContent, $script:CursorGuidanceHeadingPattern)) {
-        return [pscustomobject]@{ Action = 'Skip'; Content = $null }
-    }
-
-    $prefix = if ([string]::IsNullOrWhiteSpace($ExistingContent)) { '' } else { $ExistingContent.TrimEnd() + [Environment]::NewLine + [Environment]::NewLine }
-    return [pscustomobject]@{ Action = 'Append'; Content = $prefix + $sourceBlock + [Environment]::NewLine }
+    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
+        -StartMarker $script:CodexCursorDelegationStartMarker -EndMarker $script:CodexCursorDelegationEndMarker `
+        -LegacySectionPattern $script:CodexCursorDelegationLegacySectionPattern -LegacySectionAction Replace
 }
