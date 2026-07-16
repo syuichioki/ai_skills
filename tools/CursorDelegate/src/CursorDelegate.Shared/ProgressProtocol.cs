@@ -18,7 +18,8 @@ public enum ProgressKind
     Warning,
     Error,
     Completed,
-    Failed
+    Failed,
+    Cancelled
 }
 
 /// <summary>CLIから進捗ビューアへ送る、内部思考を含まない進捗イベントです。</summary>

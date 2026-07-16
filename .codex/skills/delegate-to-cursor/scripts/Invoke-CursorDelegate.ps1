@@ -28,6 +28,10 @@ param(
     [switch]$DisableSandbox,
 
     [Parameter(ParameterSetName = 'Delegate')]
+    [ValidateSet('trusted', 'sandboxed')]
+    [string]$PermissionMode = 'trusted',
+
+    [Parameter(ParameterSetName = 'Delegate')]
     [string]$ArtifactRoot = (Join-Path $env:USERPROFILE '.codex\delegations'),
 
     [Parameter(ParameterSetName = 'Delegate')]
@@ -70,6 +74,10 @@ try {
         $arguments.Add($CursorCommand)
     }
     else {
+        if ($PermissionMode -eq 'sandboxed' -and $DisableSandbox) {
+            throw '-DisableSandbox cannot be used with -PermissionMode sandboxed.'
+        }
+
         foreach ($pair in @(
             @('--workspace', $Workspace),
             @('--brief-path', $BriefPath),
@@ -88,8 +96,15 @@ try {
         }
         if ($UseWorktree) { $arguments.Add('--use-worktree') }
         if (-not [string]::IsNullOrWhiteSpace($WorktreeName)) { $arguments.Add('--worktree-name'); $arguments.Add($WorktreeName) }
-        if ($Force) { $arguments.Add('--force') }
-        if ($DisableSandbox) { $arguments.Add('--disable-sandbox') }
+        # 既定のtrustedは、信頼済みローカルリポジトリでCursorに実装・検証まで完遂させるための完全許可です。
+        # 既存の-Force/-DisableSandboxは呼び出し互換のため受け付けますが、trustedでは既定動作と同じです。
+        $arguments.Add('--force')
+        if ($PermissionMode -eq 'sandboxed') {
+            $arguments.Add('--sandbox-enabled')
+        }
+        else {
+            $arguments.Add('--disable-sandbox')
+        }
         if ($VerboseEvents) { $arguments.Add('--verbose-events') }
         if ($ProgressTestMode) { $arguments.Add('--progress-test-mode') }
     }

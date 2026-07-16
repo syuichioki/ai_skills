@@ -19,6 +19,7 @@ if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path -Path $scriptDirectory -ChildPath '..'))
+. (Join-Path $scriptDirectory 'Private\CursorGuidance.ps1')
 $sourceSkill = Join-Path $repositoryRoot '.codex\skills\delegate-to-cursor'
 $sourceCursorGuidance = Join-Path $repositoryRoot '.cursor\AGENTS.md'
 $toolSolution = Join-Path $repositoryRoot 'tools\CursorDelegate\CursorDelegate.sln'
@@ -43,6 +44,11 @@ if (-not ((& dotnet --list-sdks) -match '^10\.')) {
 if (-not ((& dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')) {
     throw '.NET 10 Windows Desktop Runtime is required to run CursorDelegate.Progress. Install it and retry.'
 }
+
+$sourceCursorGuidanceContent = [IO.File]::ReadAllText($sourceCursorGuidance)
+$destinationCursorGuidanceExists = Test-Path -LiteralPath $destinationCursorGuidance
+$existingCursorGuidanceContent = if ($destinationCursorGuidanceExists) { [IO.File]::ReadAllText($destinationCursorGuidance) } else { '' }
+$cursorGuidanceMerge = Get-CursorGuidanceMergeResult -SourceContent $sourceCursorGuidanceContent -ExistingContent $existingCursorGuidanceContent -DestinationExists $destinationCursorGuidanceExists
 
 $backupRoot = Join-Path $DestinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $stagingRoot = Join-Path ([IO.Path]::GetTempPath()) ('cursor-delegate-publish-' + [guid]::NewGuid().ToString('N'))
@@ -73,7 +79,9 @@ if ($PSCmdlet.ShouldProcess($DestinationRoot, 'Publish and copy Codex delegate-t
 
         # 置換前に対象だけをバックアップし、他の個人SkillやCursor設定には触れません。
         Backup-ExistingItem -SourcePath $destinationSkill -RelativeBackupPath '.codex\skills\delegate-to-cursor'
-        Backup-ExistingItem -SourcePath $destinationCursorGuidance -RelativeBackupPath '.cursor\AGENTS.md'
+        if ($cursorGuidanceMerge.Action -ne 'Skip') {
+            Backup-ExistingItem -SourcePath $destinationCursorGuidance -RelativeBackupPath '.cursor\AGENTS.md'
+        }
         Backup-ExistingItem -SourcePath $destinationTool -RelativeBackupPath '.codex\tools\cursor-delegate'
 
         New-Item -ItemType Directory -Force -Path $destinationSkillRoot | Out-Null
@@ -83,12 +91,19 @@ if ($PSCmdlet.ShouldProcess($DestinationRoot, 'Publish and copy Codex delegate-t
         if (Test-Path -LiteralPath $destinationTool) { Remove-Item -LiteralPath $destinationTool -Recurse -Force }
 
         Copy-Item -LiteralPath $sourceSkill -Destination $destinationSkill -Recurse -Force
-        Copy-Item -LiteralPath $sourceCursorGuidance -Destination $destinationCursorGuidance -Force
+        if ($cursorGuidanceMerge.Action -ne 'Skip') {
+            [IO.File]::WriteAllText($destinationCursorGuidance, $cursorGuidanceMerge.Content, [Text.UTF8Encoding]::new($false))
+        }
         Copy-Item -LiteralPath $stagingRoot -Destination $destinationTool -Recurse -Force
 
         if (-not $NoBackup) { Write-Host "Backup created: $backupRoot" }
         Write-Host "Codex Skill copied: $destinationSkill"
-        Write-Host "Cursor guidance copied: $destinationCursorGuidance"
+        if ($cursorGuidanceMerge.Action -eq 'Skip') {
+            Write-Host "Cursor guidance already exists and was preserved: $destinationCursorGuidance"
+        }
+        else {
+            Write-Host "Cursor delegation guidance $($cursorGuidanceMerge.Action.ToLowerInvariant()): $destinationCursorGuidance"
+        }
         Write-Host "Cursor delegate tools copied: $destinationTool"
     }
     finally {

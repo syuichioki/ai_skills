@@ -13,12 +13,19 @@ namespace CursorDelegate.Progress;
 /// <summary>Cursor委譲の現在状態と履歴を表示する常時最前面ウィンドウです。</summary>
 public partial class MainWindow : Window
 {
+    private const double ExpandedWidth = 860;
+    private const double ExpandedHeight = 620;
+    private const double CompactWidth = 340;
+    private const double CompactHeight = 142;
+
     private readonly ProgressViewerOptions _options;
     private readonly ProgressViewModel _viewModel = new();
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
     private readonly DispatcherTimer _elapsedTimer;
+    private readonly TrayIconHost _trayIconHost;
     private bool _expanded;
     private bool _closeScheduled;
+    private bool _forceShutdown;
 
     /// <summary>指定Pipeから進捗を受け取る画面を初期化します。</summary>
     public MainWindow(ProgressViewerOptions options)
@@ -28,30 +35,44 @@ public partial class MainWindow : Window
         InitializeComponent();
         _elapsedTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _viewModel.UpdateElapsed(_stopwatch.Elapsed), Dispatcher);
         _elapsedTimer.Start();
+        _trayIconHost = new TrayIconHost();
+        _trayIconHost.OpenRequested += (_, _) => RestoreFromTray();
+        _trayIconHost.ExitConfirmed += (_, _) => _ = ShutdownFromTrayAsync();
+        _trayIconHost.WireUp();
         _ = ReceiveProgressAsync();
     }
 
-    private void Window_Loaded(object sender, RoutedEventArgs eventArgs)
+    private void Window_Loaded(object sender, RoutedEventArgs eventArgs) => ApplyInitialLowerRightPosition();
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs eventArgs)
     {
-        var workArea = SystemParameters.WorkArea;
-        Left = workArea.Right - ActualWidth - 16;
-        Top = workArea.Bottom - ActualHeight - 16;
+        if (_forceShutdown)
+        {
+            return;
+        }
+
+        eventArgs.Cancel = true;
+        Hide();
     }
 
-    private void Window_Closed(object? sender, EventArgs eventArgs) => _elapsedTimer.Stop();
+    private void Window_Closed(object? sender, EventArgs eventArgs)
+    {
+        _elapsedTimer.Stop();
+        _trayIconHost.Dispose();
+    }
 
     private void ProgressBody_MouseLeftButtonUp(object sender, MouseButtonEventArgs eventArgs)
     {
-        if (_expanded) { return; }
-        _expanded = true;
-        Width = 860;
-        Height = 620;
-        ResizeMode = ResizeMode.CanResize;
-        CompactPanel.Visibility = Visibility.Collapsed;
-        DetailedPanel.Visibility = Visibility.Visible;
+        if (_expanded)
+        {
+            CollapseWindow();
+            return;
+        }
+
+        ExpandWindow();
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs) => Close();
+    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs) => Hide();
 
     private void OpenArtifactButton_Click(object sender, RoutedEventArgs eventArgs)
     {
@@ -59,6 +80,82 @@ public partial class MainWindow : Window
         {
             Process.Start(new ProcessStartInfo("explorer.exe", _options.ArtifactPath) { UseShellExecute = true });
         }
+    }
+
+    private void ExpandWindow()
+    {
+        _expanded = true;
+        ApplyAnchoredBounds(new BoundsSize(ExpandedWidth, ExpandedHeight));
+        ResizeMode = ResizeMode.CanResize;
+        CompactPanel.Visibility = Visibility.Collapsed;
+        DetailedPanel.Visibility = Visibility.Visible;
+    }
+
+    private void CollapseWindow()
+    {
+        _expanded = false;
+        ApplyAnchoredBounds(new BoundsSize(CompactWidth, CompactHeight));
+        ResizeMode = ResizeMode.NoResize;
+        DetailedPanel.Visibility = Visibility.Collapsed;
+        CompactPanel.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyInitialLowerRightPosition()
+    {
+        var workArea = ToBoundsRect(SystemParameters.WorkArea);
+        var bounds = WindowBoundsAnchor.CalculateInitialLowerRightBounds(new BoundsSize(ActualWidth, ActualHeight), workArea);
+        ApplyBounds(bounds);
+    }
+
+    private void ApplyAnchoredBounds(BoundsSize targetSize)
+    {
+        var workArea = ToBoundsRect(SystemParameters.WorkArea);
+        var current = new BoundsRect(Left, Top, Width, Height);
+        ApplyBounds(WindowBoundsAnchor.CalculateLowerRightAnchoredBounds(current, targetSize, workArea));
+    }
+
+    private void ApplyBounds(BoundsRect bounds)
+    {
+        Left = bounds.Left;
+        Top = bounds.Top;
+        Width = bounds.Width;
+        Height = bounds.Height;
+    }
+
+    private static BoundsRect ToBoundsRect(Rect workArea) => new(workArea.Left, workArea.Top, workArea.Width, workArea.Height);
+
+    private void RestoreFromTray()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true;
+        Topmost = false;
+    }
+
+    private async Task ShutdownFromTrayAsync()
+    {
+        try
+        {
+            await ControlPipeClient.SendExitCommandAsync(_options.ControlPipeName).ConfigureAwait(false);
+        }
+        catch
+        {
+            // CLI側が既に終了している場合でもビューアは閉じます。
+        }
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            _forceShutdown = true;
+            _trayIconHost.Dispose();
+            System.Windows.Application.Current.Shutdown();
+        });
+    }
+
+    private void RequestForceShutdown()
+    {
+        _forceShutdown = true;
+        Close();
     }
 
     private async Task ReceiveProgressAsync()
@@ -104,7 +201,7 @@ public partial class MainWindow : Window
         {
             _closeScheduled = true;
             var closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(_options.AutoCloseSeconds.Value) };
-            closeTimer.Tick += (_, _) => { closeTimer.Stop(); Close(); };
+            closeTimer.Tick += (_, _) => { closeTimer.Stop(); RequestForceShutdown(); };
             closeTimer.Start();
         }
     }
