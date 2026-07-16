@@ -87,3 +87,74 @@ managed guidance
         $threw | Should Be $true
     }
 }
+
+Describe 'Codex cursor delegation guidance merge' {
+    $source = @'
+<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->
+## Cursor への実装委譲
+managed Codex guidance
+<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->
+'@
+
+    It 'グローバルファイルがない場合はCodex委譲ブロックを作成する' {
+        $result = Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -DestinationExists $false
+
+        $result.Action | Should Be 'Create'
+        $result.Content | Should Match 'managed Codex guidance'
+    }
+
+    It '既存の通常ルールを保持してCodex委譲ブロックを追加する' {
+        $result = Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -ExistingContent "# Personal rules`nKeep this." -DestinationExists $true
+
+        $result.Action | Should Be 'Append'
+        $result.Content | Should Match 'Personal rules'
+        $result.Content | Should Match 'managed Codex guidance'
+    }
+
+    It 'マーカー付きのCodex委譲ブロックだけを置換する' {
+        $existing = "# Personal rules`n<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->`nold guidance`n<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->`n# Tail"
+        $result = Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -ExistingContent $existing -DestinationExists $true
+
+        $result.Action | Should Be 'Replace'
+        $result.Content | Should Match 'Personal rules'
+        $result.Content | Should Not Match 'old guidance'
+        $result.Content | Should Match 'managed Codex guidance'
+        $result.Content | Should Match '# Tail'
+    }
+
+    It 'マーカーなしの既存Cursor implementation delegation節を移行する' {
+        $existing = "# Personal rules`n## Cursor implementation delegation`nlegacy guidance`n## Other rules`nKeep this."
+        $result = Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -ExistingContent $existing -DestinationExists $true
+
+        $result.Action | Should Be 'Migrate'
+        $result.Content | Should Match 'Personal rules'
+        $result.Content | Should Not Match 'legacy guidance'
+        $result.Content | Should Match 'managed Codex guidance'
+        $result.Content | Should Match '## Other rules'
+    }
+
+    It 'レガシー委譲節の下位見出しは移行対象に含め、後続の上位見出しは保持する' {
+        $existing = "# Personal rules`n## Cursor implementation delegation`n### Legacy subsection`nlegacy guidance`n# Top-level rules`nKeep this."
+        $result = Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -ExistingContent $existing -DestinationExists $true
+
+        $result.Action | Should Be 'Migrate'
+        $result.Content | Should Match 'Personal rules'
+        $result.Content | Should Not Match 'Legacy subsection'
+        $result.Content | Should Not Match 'legacy guidance'
+        $result.Content | Should Match 'managed Codex guidance'
+        $result.Content | Should Match '# Top-level rules'
+        $result.Content | Should Match 'Keep this.'
+    }
+
+    It '片側だけのCodex委譲マーカーを破損状態として拒否する' {
+        $threw = $false
+        try {
+            Get-CodexCursorDelegationGuidanceMergeResult -SourceContent $source -ExistingContent '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->' -DestinationExists $true | Out-Null
+        }
+        catch {
+            $threw = $true
+        }
+
+        $threw | Should Be $true
+    }
+}

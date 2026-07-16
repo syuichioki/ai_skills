@@ -14,9 +14,10 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です。次
 
 - `%USERPROFILE%\.codex\skills\delegate-to-cursor`
 - `%USERPROFILE%\.codex\tools\cursor-delegate`
+- `%USERPROFILE%\.codex\AGENTS.md` 内のCursor実装委譲ルール
 - `%USERPROFILE%\.cursor\AGENTS.md` 内のCodex委譲ルール
 
-既存の同名Skillとツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。Cursorのグローバル `AGENTS.md` は全体を上書きせず、マーカー付きのCodex委譲ルールだけを追加または更新します。マーカーなしの既存 `Codex委譲モード` 記載はユーザー管理の内容として保持します。変更内容だけを確認する場合は `-WhatIf` を指定してください。
+既存の同名Skillとツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` は全体を上書きせず、マーカー付きの管理ブロックだけを追加または更新します。Codex側の既存マーカーなし `Cursor implementation delegation` 節は、マーカー付きルールへ移行します。Cursor側のマーカーなし `Codex委譲モード` 記載はユーザー管理の内容として保持します。変更内容だけを確認する場合は `-WhatIf` を指定してください。
 
 ## 委譲と進捗表示
 
