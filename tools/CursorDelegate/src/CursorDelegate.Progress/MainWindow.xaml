@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cursor Implementation Agent" Width="340" Height="142"
         WindowStyle="ToolWindow" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
-        Loaded="Window_Loaded" Closed="Window_Closed">
+        Loaded="Window_Loaded" Closing="Window_Closing" Closed="Window_Closed">
     <Border Background="#1E1E1E" Padding="12" MouseLeftButtonUp="ProgressBody_MouseLeftButtonUp">
         <Grid>
             <Grid x:Name="CompactPanel">

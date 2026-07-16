@@ -9,6 +9,7 @@ namespace CursorDelegate.Cli;
 public static class Program
 {
     private const int ProgressViewerFailureExitCode = 70;
+    private const int TrayCancellationExitCode = 3;
 
     /// <summary>CLIエントリポイントです。</summary>
     public static async Task<int> Main(string[] args)
@@ -59,7 +60,9 @@ public static class Program
         var terminalSent = false;
         ProgressKind? terminalKind = null;
         await using var publisher = new ProgressPipePublisher($"CursorDelegate.{options.TaskId}.{Guid.NewGuid():N}");
-        var viewer = StartProgressViewer(options, publisher.PipeName, artifactPath);
+        var controlPipeName = $"CursorDelegate.Control.{options.TaskId}.{Guid.NewGuid():N}";
+        await using var controlListener = new ControlPipeListener(controlPipeName);
+        var viewer = StartProgressViewer(options, publisher.PipeName, controlPipeName, artifactPath);
 
         void Emit(ProgressKind kind, string phase, string summary, string? detail, bool isTerminal)
         {
@@ -72,6 +75,7 @@ public static class Program
 
         var startedAt = DateTimeOffset.UtcNow;
         var cursorExitCode = 1;
+        var cancelledFromTray = false;
         Exception? delegationException = null;
         try
         {
@@ -88,8 +92,19 @@ public static class Program
             await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-command.txt"), commandLine, new UTF8Encoding(false)).ConfigureAwait(false);
 
             Emit(ProgressKind.Start, "開始", "Cursor実装委譲を開始しました", options.Model, false);
-            cursorExitCode = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit).ConfigureAwait(false);
-            if (!terminalSent)
+            cursorExitCode = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit, controlListener.ExitToken).ConfigureAwait(false);
+            cancelledFromTray = controlListener.ExitRequested;
+            if (cancelledFromTray)
+            {
+                cursorExitCode = TrayCancellationExitCode;
+                if (!terminalSent)
+                {
+                    Emit(ProgressKind.Cancelled, "キャンセル", "トレイメニューから実行がキャンセルされました", null, true);
+                }
+
+                Console.WriteLine("トレイメニューから実行がキャンセルされました。");
+            }
+            else if (!terminalSent)
             {
                 var kind = cursorExitCode == 0 ? ProgressKind.Completed : ProgressKind.Failed;
                 Emit(kind, kind == ProgressKind.Completed ? "完了" : "失敗", cursorExitCode == 0 ? "Cursorプロセスが正常終了しました" : "Cursorプロセスが失敗しました", $"終了コード: {cursorExitCode}", true);
@@ -109,14 +124,16 @@ public static class Program
 
         var endedAt = DateTimeOffset.UtcNow;
         var afterStatus = await SaveGitSnapshotAsync(workspace, artifactPath, "after").ConfigureAwait(false);
-        await WriteCursorResultAsync(artifactPath, workspace, options, startedAt, endedAt, cursorExitCode, state, beforeStatus, afterStatus).ConfigureAwait(false);
+        await WriteCursorResultAsync(artifactPath, workspace, options, startedAt, endedAt, cursorExitCode, state, beforeStatus, afterStatus, cancelledFromTray).ConfigureAwait(false);
 
         var viewerResult = await ConfirmProgressViewerAsync(options.ProgressTestMode, viewer).ConfigureAwait(false);
-        var finalExitCode = cursorExitCode != 0
-            ? cursorExitCode
-            : options.ProgressTestMode && (!viewer.Started || !viewerResult.Closed || viewerResult.TimedOut)
-                ? ProgressViewerFailureExitCode
-                : delegationException is null ? 0 : 1;
+        var finalExitCode = cancelledFromTray
+            ? TrayCancellationExitCode
+            : cursorExitCode != 0
+                ? cursorExitCode
+                : options.ProgressTestMode && (!viewer.Started || !viewerResult.Closed || viewerResult.TimedOut)
+                    ? ProgressViewerFailureExitCode
+                    : delegationException is null ? 0 : 1;
         if (options.ProgressTestMode)
         {
             await WriteProgressTestResultAsync(artifactPath, cursorExitCode, finalExitCode, viewer, viewerResult, terminalSent, terminalKind).ConfigureAwait(false);
@@ -143,7 +160,8 @@ public static class Program
             if (!string.IsNullOrWhiteSpace(options.WorktreeName)) { arguments.Add(options.WorktreeName); }
         }
         if (options.Force) { arguments.Add("--force"); }
-        if (options.DisableSandbox) { arguments.AddRange(["--sandbox", "disabled"]); }
+        if (options.SandboxEnabled) { arguments.AddRange(["--sandbox", "enabled"]); }
+        else if (options.DisableSandbox) { arguments.AddRange(["--sandbox", "disabled"]); }
         arguments.Add(prompt);
         return arguments;
     }
@@ -169,11 +187,27 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         string artifactPath,
         CursorRunState state,
         bool verboseEvents,
-        Action<ProgressKind, string, string, string?, bool> emit)
+        Action<ProgressKind, string, string, string?, bool> emit,
+        CancellationToken cancellationToken)
     {
         var startInfo = CreateStartInfo(invocation, cursorArguments);
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start()) { throw new InvalidOperationException("Cursorプロセスを開始できませんでした。"); }
+
+        using var killRegistration = cancellationToken.Register(() =>
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // 終了競合は無視します。
+            }
+        });
 
         await using var rawWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-raw.jsonl"), false, new UTF8Encoding(false));
         await using var stderrWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-stderr.log"), false, new UTF8Encoding(false));
@@ -193,8 +227,35 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
             var item = CursorEventFormatter.ParseStderr(line);
             emit(item.Kind, item.Phase, item.Summary, item.Detail, item.IsTerminal);
         });
-        await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync()).ConfigureAwait(false);
-        return process.ExitCode;
+
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync(cancellationToken)).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // 終了競合は無視します。
+                }
+
+                await process.WaitForExitAsync().ConfigureAwait(false);
+            }
+
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            return TrayCancellationExitCode;
+        }
+        finally
+        {
+            killRegistration.Dispose();
+        }
     }
 
     private static async Task PumpLinesAsync(StreamReader reader, Func<string, Task> handleLine)
@@ -206,7 +267,7 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         }
     }
 
-    private static ProgressViewerProcess StartProgressViewer(DelegateOptions options, string pipeName, string artifactPath)
+    private static ProgressViewerProcess StartProgressViewer(DelegateOptions options, string pipeName, string controlPipeName, string artifactPath)
     {
         var executable = options.ProgressExecutable ?? Path.Combine(AppContext.BaseDirectory, "CursorDelegate.Progress.exe");
         if (!File.Exists(executable))
@@ -218,13 +279,12 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
             var startInfo = new ProcessStartInfo(executable) { UseShellExecute = true };
             startInfo.ArgumentList.Add("--pipe");
             startInfo.ArgumentList.Add(pipeName);
+            startInfo.ArgumentList.Add("--control-pipe");
+            startInfo.ArgumentList.Add(controlPipeName);
             startInfo.ArgumentList.Add("--artifact-path");
             startInfo.ArgumentList.Add(artifactPath);
-            if (options.ProgressTestMode)
-            {
-                startInfo.ArgumentList.Add("--auto-close-seconds");
-                startInfo.ArgumentList.Add("2");
-            }
+            startInfo.ArgumentList.Add("--auto-close-seconds");
+            startInfo.ArgumentList.Add(options.ProgressTestMode ? "2" : "10");
             return new ProgressViewerProcess(Process.Start(startInfo), true, null);
         }
         catch (Exception exception)
@@ -286,11 +346,20 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         return status;
     }
 
-    private static async Task WriteCursorResultAsync(string artifactPath, string workspace, DelegateOptions options, DateTimeOffset startedAt, DateTimeOffset endedAt, int exitCode, CursorRunState state, string? beforeStatus, string? afterStatus)
+    private static async Task WriteCursorResultAsync(string artifactPath, string workspace, DelegateOptions options, DateTimeOffset startedAt, DateTimeOffset endedAt, int exitCode, CursorRunState state, string? beforeStatus, string? afterStatus, bool cancelledFromTray)
     {
         var difference = beforeStatus is null || afterStatus is null ? "Git repository was not detected." :
             string.Join(Environment.NewLine, afterStatus.Split('\n').Except(beforeStatus.Split('\n')));
         if (string.IsNullOrWhiteSpace(difference)) { difference = "No git-status line changed from the baseline."; }
+        var cancellationSection = cancelledFromTray
+            ? """
+
+## Cancellation
+
+- Source: tray menu
+- Message: トレイメニューから実行がキャンセルされました
+"""
+            : string.Empty;
         var content = $"""
 # Cursor Implementation Result
 
@@ -301,8 +370,9 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
 - Started: {startedAt:O}
 - Ended: {endedAt:O}
 - Exit code: {exitCode}
+- Cancelled from tray: {cancelledFromTray}
 - JSON parse warnings: {state.ParseFailures}
-
+{cancellationSection}
 ## Cursor Result
 
 {state.FinalResult ?? "Cursor did not emit a result event."}
@@ -411,6 +481,7 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
             ProgressKind.Error => "ERROR",
             ProgressKind.Completed => "DONE",
             ProgressKind.Failed => "FAIL",
+            ProgressKind.Cancelled => "CANCEL",
             _ => "TOOL"
         };
         return $"[Cursor][{label}] {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : $": {progressEvent.Detail}")}";
