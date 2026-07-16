@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="..\..\src\CursorDelegate.Cli\CursorDelegate.Cli.csproj" />
     <ProjectReference Include="..\..\src\CursorDelegate.Shared\CursorDelegate.Shared.csproj" />
   </ItemGroup>
   <ItemGroup>

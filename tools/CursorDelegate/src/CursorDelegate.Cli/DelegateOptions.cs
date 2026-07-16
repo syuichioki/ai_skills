@@ -27,6 +27,9 @@ public sealed class DelegateOptions
     /// <summary>Cursor sandboxを無効化するかどうかです。</summary>
     public bool DisableSandbox { get; init; }
 
+    /// <summary>Cursor sandboxを明示的に有効化するかどうかです。</summary>
+    public bool SandboxEnabled { get; init; }
+
     /// <summary>委譲成果物を保存する親ディレクトリです。</summary>
     public required string ArtifactRoot { get; init; }
 
@@ -69,7 +72,7 @@ public static class CommandLineParser
             }
 
             var name = argument[2..];
-            if (name is "use-worktree" or "force" or "disable-sandbox" or "verbose-events" or "progress-test-mode" or "list-models")
+            if (name is "use-worktree" or "force" or "disable-sandbox" or "sandbox-enabled" or "verbose-events" or "progress-test-mode" or "list-models")
             {
                 flags.Add(name);
                 continue;
@@ -104,6 +107,10 @@ public static class CommandLineParser
         {
             throw new ArgumentException("--worktree-nameには--use-worktreeが必要です。");
         }
+        if (flags.Contains("disable-sandbox") && flags.Contains("sandbox-enabled"))
+        {
+            throw new ArgumentException("--disable-sandboxと--sandbox-enabledは同時に指定できません。");
+        }
 
         return new ParsedCommand(new DelegateOptions
         {
@@ -115,6 +122,7 @@ public static class CommandLineParser
             WorktreeName = values.GetValueOrDefault("worktree-name"),
             Force = flags.Contains("force"),
             DisableSandbox = flags.Contains("disable-sandbox"),
+            SandboxEnabled = flags.Contains("sandbox-enabled"),
             ArtifactRoot = values.GetValueOrDefault("artifact-root") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "delegations"),
             TaskId = taskId,
             VerboseEvents = flags.Contains("verbose-events"),
