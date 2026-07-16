@@ -14,9 +14,9 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です。次
 
 - `%USERPROFILE%\.codex\skills\delegate-to-cursor`
 - `%USERPROFILE%\.codex\tools\cursor-delegate`
-- `%USERPROFILE%\.cursor\AGENTS.md`
+- `%USERPROFILE%\.cursor\AGENTS.md` 内のCodex委譲ルール
 
-既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。変更内容だけを確認する場合は `-WhatIf` を指定してください。
+既存の同名Skillとツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。Cursorのグローバル `AGENTS.md` は全体を上書きせず、マーカー付きのCodex委譲ルールだけを追加または更新します。マーカーなしの既存 `Codex委譲モード` 記載はユーザー管理の内容として保持します。変更内容だけを確認する場合は `-WhatIf` を指定してください。
 
 ## 委譲と進捗表示
 
@@ -28,9 +28,24 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です。次
   -BriefPath "$env:USERPROFILE\.codex\delegations\example\implementation-brief.md"
 ```
 
-CLIはCodex Appの統合端末へ簡潔な進捗をstdoutで出力し、同時に小型・常時最前面のWPFビューアを起動します。ビューアをクリックすると詳細表示へ切り替わります。ビューアを閉じてもCursor実行は継続し、通常実行の終了コードには影響しません。
+CLIはCodex Appの統合端末へ簡潔な進捗をstdoutで出力し、同時に小型・常時最前面のWPFビューアを起動します。ビューアをクリックすると詳細表示へ切り替わります。ビューアを閉じてもCursor実行は継続し、通常実行の終了コードには影響しません。処理が完了・失敗・キャンセルのいずれかの終端状態になると、ビューアとタスクトレイアイコンは10秒後に自動終了します。
 
 テストでは `-ProgressTestMode` を付けます。Cursorの成功・失敗を表示した後、ビューアは2秒で閉じます。CLIは最大10秒その終了を待ち、Cursor失敗時はその終了コードを、Cursor成功かつビューア終了確認失敗時は70を返します。成果物の `progress-test-result.json` で、Cursor結果とビューア終了確認を個別に判定できます。
+
+### Cursor権限モード
+
+委譲ラッパーは既定で `trusted` モードです。`--trust --force --sandbox disabled` をCursor CLIへ渡すため、信頼済みのローカルリポジトリでのみ使用してください。Cursorはファイル変更、ビルド、テストを確認なしで実行できます。
+
+サンドボックスを維持する場合は `-PermissionMode sandboxed` を指定します。このモードは `--trust --force --sandbox enabled` を渡します。
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Invoke-CursorDelegate.ps1" `
+  -Workspace 'C:\path\to\repository' `
+  -BriefPath "$env:USERPROFILE\.codex\delegations\example\implementation-brief.md" `
+  -PermissionMode sandboxed
+```
+
+既存の `-Force` と `-DisableSandbox` は互換性のため利用できます。`-PermissionMode sandboxed` と `-DisableSandbox` は同時に指定できません。
 
 ## 開発と検証
 

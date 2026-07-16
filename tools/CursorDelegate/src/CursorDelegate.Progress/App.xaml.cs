@@ -3,7 +3,7 @@ using System.Windows;
 namespace CursorDelegate.Progress;
 
 /// <summary>進捗ビューアのアプリケーション入口です。</summary>
-public partial class App : Application
+public partial class App : System.Windows.Application
 {
     /// <summary>コマンドラインで指定されたNamed Pipeへ接続してメイン画面を表示します。</summary>
     protected override void OnStartup(StartupEventArgs eventArgs)
@@ -18,7 +18,7 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
-            MessageBox.Show(exception.Message, "Cursor Progress", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Windows.MessageBox.Show(exception.Message, "Cursor Progress", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
