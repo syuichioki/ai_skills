@@ -5,6 +5,10 @@ $script:CursorGuidanceEndMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->'
 $script:CursorGuidanceHeadingPattern = '(?m)^\s{0,3}#{1,6}\s+Codex委譲モード\s*$'
 $script:CodexCursorDelegationStartMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->'
 $script:CodexCursorDelegationEndMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->'
+$script:WpfCodexGuidanceStartMarker = '<!-- AI_SKILLS_WPF_CODEX_RULES_START -->'
+$script:WpfCodexGuidanceEndMarker = '<!-- AI_SKILLS_WPF_CODEX_RULES_END -->'
+$script:WpfCursorGuidanceStartMarker = '<!-- AI_SKILLS_WPF_CURSOR_RULES_START -->'
+$script:WpfCursorGuidanceEndMarker = '<!-- AI_SKILLS_WPF_CURSOR_RULES_END -->'
 function New-MarkdownLegacySectionPattern {
     param([Parameter(Mandatory)][string]$HeadingTitlePattern)
 
@@ -39,7 +43,12 @@ function Get-ManagedGuidanceMergeResult {
         throw 'Source guidance must contain exactly one start marker and one end marker.'
     }
 
-    $sourceBlock = $SourceContent.Trim()
+    $sourcePattern = '(?s)' + [regex]::Escape($StartMarker) + '.*?' + [regex]::Escape($EndMarker)
+    $sourceMatch = [regex]::Match($SourceContent, $sourcePattern)
+    if (-not $sourceMatch.Success) {
+        throw 'Source guidance markers could not be located.'
+    }
+    $sourceBlock = $sourceMatch.Value.Trim()
     if (-not $DestinationExists) {
         return [pscustomobject]@{ Action = 'Create'; Content = $sourceBlock }
     }
@@ -94,4 +103,26 @@ function Get-CodexCursorDelegationGuidanceMergeResult {
     return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
         -StartMarker $script:CodexCursorDelegationStartMarker -EndMarker $script:CodexCursorDelegationEndMarker `
         -LegacySectionPattern $script:CodexCursorDelegationLegacySectionPattern -LegacySectionAction Replace
+}
+
+function Get-WpfCodexGuidanceMergeResult {
+    param(
+        [Parameter(Mandatory)][string]$SourceContent,
+        [AllowEmptyString()][string]$ExistingContent = '',
+        [bool]$DestinationExists
+    )
+
+    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
+        -StartMarker $script:WpfCodexGuidanceStartMarker -EndMarker $script:WpfCodexGuidanceEndMarker
+}
+
+function Get-WpfCursorGuidanceMergeResult {
+    param(
+        [Parameter(Mandatory)][string]$SourceContent,
+        [AllowEmptyString()][string]$ExistingContent = '',
+        [bool]$DestinationExists
+    )
+
+    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
+        -StartMarker $script:WpfCursorGuidanceStartMarker -EndMarker $script:WpfCursorGuidanceEndMarker
 }

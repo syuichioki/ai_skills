@@ -50,3 +50,20 @@ Codex委譲モードの最終報告は日本語で、次の見出しを必ず使
 * Brief に不足がある場合は、必要な範囲だけ補完してください。
 * 大きな設計変更が必要になった場合は、勝手に全面的な再設計を行わず、その理由を明示してください。
 <!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->
+
+<!-- AI_SKILLS_WPF_CURSOR_RULES_START -->
+## WPF Applicability
+
+Apply this block only when the target repository or task is a WPF application, WPF project, XAML surface, or WPF View/ViewModel-related task. Do not apply any part of this block to non-WPF projects or unrelated work.
+
+Apply only the sections relevant to the request. Do not add unnecessary foundations, dependencies, abstractions, screens, or verification steps.
+
+## WPF Skill Routing
+
+- Load `wpf-app-design` for a new WPF application, foundational architecture, shell, MVVM composition, dependency injection, navigation, dialogs, resources, configuration, logging, testing, or packaging foundations.
+- Load `wpf-polish` for screens, dialogs, controls, XAML, visual hierarchy, interaction states, accessibility, binding, resources, or rendering improvements in an established application.
+- Preserve the existing architecture and project conventions. A Skill is not permission to replace working patterns or introduce a second framework.
+- Apply the smallest coherent change, and distinguish source review, build verification, tests, runtime smoke testing, and visual inspection honestly.
+
+Detailed WPF implementation rules are maintained in `.cursor/rules/wpf-development.mdc`; this global block intentionally contains only applicability, routing, and non-negotiable scope guidance.
+<!-- AI_SKILLS_WPF_CURSOR_RULES_END -->

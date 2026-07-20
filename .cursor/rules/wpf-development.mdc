@@ -1,0 +1,131 @@
+---
+description: WPF application architecture and UI implementation rules. Apply when creating or modifying WPF projects, XAML screens, ViewModels, UI services, resources, controls, navigation, dialogs, or related tests.
+globs: "**/*.xaml,**/*.xaml.cs,**/*ViewModel.cs,**/*View.cs,**/*Window.cs,**/*Dialog.cs"
+alwaysApply: false
+---
+
+# WPF Development
+## Purpose
+
+This repository contains a WPF application. Preserve functional correctness, existing architecture, and project conventions while producing a clear, maintainable, accessible, and performant desktop UI.
+
+Apply this rule only when the target project and task are WPF-related. Ignore this rule for non-WPF projects and unrelated work. Apply only the sections relevant to the request; do not add unnecessary foundations, dependencies, abstractions, screens, or verification steps.
+
+## Instruction Priority
+
+1. Follow explicit user requirements.
+2. Follow repository-specific documentation and established implementation patterns.
+3. Follow this file.
+4. Load and follow the relevant WPF skill for detailed workflow and review criteria.
+
+When instructions conflict, do not silently invent a third approach. Preserve behavior and use the narrowest change that satisfies the request.
+
+## Required WPF Skills
+
+### New application or foundational architecture
+
+Load and follow the `wpf-app-design` skill when the task includes any of the following:
+
+- creating a new WPF application or solution
+- deciding the initial project structure
+- selecting or establishing MVVM, dependency injection, navigation, or dialog patterns
+- creating the application shell and first representative screen
+- defining ResourceDictionary, theme, design-token, configuration, logging, testing, or packaging foundations
+- materially changing an existing application's foundational UI architecture
+
+For an existing application, do not use the skill as permission to replace established architecture. Start in assessment or plan mode and preserve compatible conventions.
+
+### New screens and UI changes
+
+Load and follow the `wpf-polish` skill when the task includes any of the following:
+
+- adding or modifying a WPF `Window`, `Page`, `UserControl`, dialog, custom control, or major UI state
+- reviewing or editing `.xaml` or UI-related `.xaml.cs`
+- adding a screen to an established application
+- polishing visual hierarchy, spacing, typography, controls, forms, navigation, or DataGrid presentation
+- improving loading, empty, validation, error, cached-data, disabled, or success states
+- reviewing WPF accessibility, keyboard use, bindings, resources, virtualization, or rendering performance
+
+Use the relevant mode:
+
+- `create-screen` for a new screen in an established application
+- `audit` before broad or subjective visual changes
+- `plan` when an implementation brief is requested
+- `implement` for focused UI changes
+- `verify` after implementation or when reviewing another agent's work
+
+## WPF Architecture Rules
+
+- Treat the existing application as the primary design system and architecture specification.
+- Preserve MVVM boundaries, View–ViewModel composition, dependency injection, navigation, dialogs, validation, and localization patterns.
+- Do not introduce a second framework or composition mechanism without an explicit architectural decision.
+- Do not replace commands with click handlers.
+- Keep business rules, data access, and workflow orchestration out of code-behind.
+- UI-only code-behind is acceptable when tightly coupled to view behavior and simpler than a new abstraction.
+- Do not expose WPF controls or presentation types from ViewModels unless the established architecture explicitly does so.
+- Keep synchronous file, network, database, and expensive computation work off the UI thread.
+
+## XAML and Resource Rules
+
+- Search for an existing resource, style, converter, behavior, icon, and control before creating another.
+- Prefer semantic shared resources over repeated hard-coded values.
+- Keep screen-specific resources local when they are not genuinely reusable.
+- Preserve binding paths, modes, update triggers, validation rules, command parameters, element names, automation properties, and event behavior unless intentionally changing them.
+- Prefer `Style` or `DataTemplate` before `ControlTemplate`, and prefer `ControlTemplate` or `UserControl` before creating a new custom control when those mechanisms are sufficient.
+- Do not move normal application-page styles into `Themes/Generic.xaml`.
+- Do not disable item virtualization through unnecessary outer `ScrollViewer` usage or unconstrained measurement.
+- Do not remove visible keyboard focus without an equally clear replacement.
+- Do not communicate status, selection, or errors by color alone.
+
+## Screen Development Rules
+
+When adding a screen:
+
+1. Find the nearest comparable existing screen.
+2. Follow its naming, folders, namespaces, View–ViewModel composition, navigation registration, DI registration, validation, and test conventions.
+3. Define the screen's primary task and applicable workflow states before implementation.
+4. Reuse existing design tokens, controls, styles, converters, behaviors, and services.
+5. Implement one coherent vertical slice before optional refinements.
+6. Include keyboard focus, loading, empty, validation, failure, and disabled behavior where applicable.
+7. Add only the files and registrations required by the new screen.
+
+## Scope Control
+
+- Make the smallest coherent change that fulfills the request.
+- Do not modify unrelated domain logic or architecture as part of visual work.
+- Do not add a UI library or NuGet package merely because it looks newer.
+- Do not silently remove actions, fields, columns, shortcuts, validation, status information, or accessibility behavior.
+- Do not perform broad global restyling to solve a local screen issue.
+- Keep generated code and designer files out of manual edits unless the project explicitly requires them.
+
+## Verification
+
+Use repository-documented commands first. For WPF changes, perform the applicable checks:
+
+1. Build the affected project or solution.
+2. Run relevant unit, integration, and UI tests.
+3. Inspect compiler warnings introduced by the change.
+4. Check for XAML parse and resource-resolution failures.
+5. Check runtime binding errors when the application can be launched.
+6. Exercise keyboard navigation and the major workflow states.
+7. Verify supported light, dark, high-contrast, DPI, and localization variants when relevant.
+
+WPF runtime verification normally requires Windows. Clearly distinguish among:
+
+- source-reviewed only
+- build-verified
+- test-verified
+- runtime-smoke-tested
+- visually inspected
+
+Never claim runtime or visual verification that was not performed.
+
+## Reporting
+
+For implementation work, report:
+
+- what changed visibly and behaviorally
+- files changed and their purpose
+- bindings, commands, validation, navigation, and accessibility behavior preserved
+- build, test, runtime, and visual-verification results
+- actual remaining risks only

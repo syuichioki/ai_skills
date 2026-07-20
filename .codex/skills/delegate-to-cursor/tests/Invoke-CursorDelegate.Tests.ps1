@@ -158,3 +158,63 @@ managed Codex guidance
         $threw | Should Be $true
     }
 }
+
+Describe 'WPF guidance merge' {
+    $codexSource = @'
+<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->
+delegation guidance
+<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->
+<!-- AI_SKILLS_WPF_CODEX_RULES_START -->
+## WPF Application Guidelines
+wpf Codex guidance
+<!-- AI_SKILLS_WPF_CODEX_RULES_END -->
+'@
+
+    $cursorSource = @'
+<!-- AI_SKILLS_CODEX_DELEGATION_MODE_START -->
+delegated mode guidance
+<!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->
+<!-- AI_SKILLS_WPF_CURSOR_RULES_START -->
+## WPF Development
+wpf Cursor guidance
+<!-- AI_SKILLS_WPF_CURSOR_RULES_END -->
+'@
+
+    It 'Codex側は複数ブロックからWPFブロックだけを作成する' {
+        $result = Get-WpfCodexGuidanceMergeResult -SourceContent $codexSource -DestinationExists $false
+
+        $result.Action | Should Be 'Create'
+        $result.Content | Should Match 'wpf Codex guidance'
+        $result.Content | Should Not Match 'delegation guidance'
+    }
+
+    It 'Cursor側は既存ルールを保持してWPFブロックを追加する' {
+        $result = Get-WpfCursorGuidanceMergeResult -SourceContent $cursorSource -ExistingContent "# Personal rules`nKeep this." -DestinationExists $true
+
+        $result.Action | Should Be 'Append'
+        $result.Content | Should Match 'Personal rules'
+        $result.Content | Should Match 'wpf Cursor guidance'
+    }
+
+    It 'マーカー付きWPFブロックだけを置換する' {
+        $existing = "# Personal rules`n<!-- AI_SKILLS_WPF_CODEX_RULES_START -->`nold WPF guidance`n<!-- AI_SKILLS_WPF_CODEX_RULES_END -->`n# Tail"
+        $result = Get-WpfCodexGuidanceMergeResult -SourceContent $codexSource -ExistingContent $existing -DestinationExists $true
+
+        $result.Action | Should Be 'Replace'
+        $result.Content | Should Not Match 'old WPF guidance'
+        $result.Content | Should Match 'wpf Codex guidance'
+        $result.Content | Should Match '# Tail'
+    }
+
+    It '片側だけのWPFマーカーを破損状態として拒否する' {
+        $threw = $false
+        try {
+            Get-WpfCursorGuidanceMergeResult -SourceContent $cursorSource -ExistingContent '<!-- AI_SKILLS_WPF_CURSOR_RULES_START -->' -DestinationExists $true | Out-Null
+        }
+        catch {
+            $threw = $true
+        }
+
+        $threw | Should Be $true
+    }
+}
