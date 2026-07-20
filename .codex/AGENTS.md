@@ -56,3 +56,18 @@ Cursorの完了報告だけで完了と判断しない。使用中のバージ�
 
 作業完了時は必要に応じて、調査結果または原因、実施した変更、変更ファイル、実行した検証と結果、実行できなかった確認、残る問題や注意点を簡潔に報告する。
 <!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->
+
+<!-- AI_SKILLS_WPF_CODEX_RULES_START -->
+## WPF Applicability
+
+Apply this block only when the target repository or task is a WPF application, WPF project, XAML surface, or WPF View/ViewModel-related task. Do not apply any part of this block to non-WPF projects or unrelated work.
+
+Apply only the sections relevant to the request. Do not add unnecessary foundations, dependencies, abstractions, screens, or verification steps.
+
+## WPF Skill Routing
+
+- Use `$wpf-app-design` for a new WPF application, foundational architecture, shell, MVVM composition, dependency injection, navigation, dialogs, resources, configuration, logging, testing, or packaging foundations.
+- Use `$wpf-polish` for screens, dialogs, controls, XAML, visual hierarchy, interaction states, accessibility, binding, resources, or rendering improvements in an established application.
+- Preserve the existing architecture and project conventions. A Skill is not permission to replace working patterns or introduce a second framework.
+- Apply the smallest coherent change, and distinguish source review, build verification, tests, runtime smoke testing, and visual inspection honestly.
+<!-- AI_SKILLS_WPF_CODEX_RULES_END -->

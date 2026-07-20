@@ -1,0 +1,38 @@
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [ValidateSet('Install', 'Reinstall', 'Uninstall')]
+    [string]$Action,
+
+    [string[]]$SkillId,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$DestinationRoot = $env:USERPROFILE,
+
+    [switch]$NonInteractive,
+    [switch]$Force,
+    [switch]$NoBackup
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+. (Join-Path $PSScriptRoot 'Private\SkillManager.ps1')
+
+$skillIds = @()
+if ($null -ne $SkillId) {
+    $skillIds = @($SkillId)
+}
+
+if (-not $NonInteractive -and [string]::IsNullOrWhiteSpace($Action) -and $skillIds.Count -eq 0) {
+    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup
+    return
+}
+
+if ([string]::IsNullOrWhiteSpace($Action)) {
+    throw '-Action is required when -SkillId or -NonInteractive is specified.'
+}
+if ($skillIds.Count -eq 0) {
+    throw '-SkillId is required for non-interactive operation.'
+}
+
+Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup
