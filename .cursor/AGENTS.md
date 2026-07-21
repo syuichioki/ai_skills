@@ -5,12 +5,13 @@
 
 ### 基本動作
 
-1. 指定された Cursor Implementation Brief を最初に読み、`Objective`、`Confirmed Findings`、`Design Decisions`、`Relevant Files`、`Implementation Steps`、`Constraints`、`Must Verify Before Editing`、`Do Not Re-investigate Unless Inconsistent`、`Verification Commands`、`Completion Criteria` を確認してください。
+1. 指定された Cursor Implementation Brief を最初に読み、`Objective`、`Confirmed Findings`、`Design Decisions`、UIタスクの場合は `Visual Design Brief` と `Visual Verification`、`Relevant Files`、`Implementation Steps`、`Constraints`、`Must Verify Before Editing`、`Do Not Re-investigate Unless Inconsistent`、`Verification Commands`、`Completion Criteria` を確認してください。
 2. Brief に記載された対象ファイル、シンボル、変更内容を現在のソースで確認してください。特に `Must Verify Before Editing` の項目は、編集前に必ず現在のコードで検証してください。
 3. Brief が現在のソースと整合している場合、`Do Not Re-investigate Unless Inconsistent` の範囲を広範囲に再調査・再設計せず、実装を開始してください。
 4. 実装、ビルド、テスト、静的解析、必要な範囲の単純な修正を担当してください。
-5. 実装後はGit差分を確認し、計画外の変更が混入していないか確認してください。
-6. 計画から変更する必要が生じた場合は、その理由を作業結果に明記してください。
+5. UIタスクでは、Briefの挙動・アーキテクチャ制約を守りながら、レイアウト、余白、色、タイポグラフィ、視覚階層、コンポーネント構成を判断してください。既存の比較対象画面と参考画像を確認し、可能ならアプリを起動してスクリーンショットまたは実行画面を確認し、最大3回まで視覚的な改善を反復してください。
+6. 実装後はGit差分を確認し、計画外の変更が混入していないか確認してください。
+7. 計画から変更する必要が生じた場合は、その理由を作業結果に明記してください。
 
 ### 検証コマンドの実行契約
 
@@ -26,6 +27,8 @@ Codex委譲モードの最終報告は日本語で、次の見出しを必ず使
 * `Commands and Results`
 * `Deviations from Brief`
 * `Issues / Uncertainties`
+
+UIタスクでは、視覚的な変更点、採用したデザイン判断、参考画像との比較結果、スクリーンショットまたは実行画面による確認状態も `Commands and Results` または `Issues / Uncertainties` に記載してください。実行できなかった場合は、未検証のままにせず、コマンドとエラーを記載してください。
 
 該当がない見出しも省略せず、`なし` と明記してください。Codexはこの報告を成果物と実際のGit差分に照らしてレビューします。
 

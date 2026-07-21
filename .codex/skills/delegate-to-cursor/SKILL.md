@@ -1,11 +1,11 @@
 ---
 name: delegate-to-cursor
-description: Delegate bounded implementation work to Cursor CLI after Codex has investigated the codebase and prepared an Implementation Brief. Codex remains responsible for design, review, and final validation.
+description: Delegate bounded implementation work to Cursor CLI after Codex has investigated the codebase and prepared an Implementation Brief, including WPF UI work where Cursor owns visual design decisions within Codex-approved behavior and architecture constraints. Codex remains responsible for scope, safety, review, and final validation.
 ---
 
 # Delegate to Cursor
 
-Codex owns investigation, design decisions, delegation boundaries, and review. Cursor is a sequential implementation worker. Do not let Codex and Cursor edit the same checkout at the same time.
+Codex owns investigation, product intent, behavior contracts, architecture constraints, delegation boundaries, and review. For design-sensitive UI work, Cursor may own visual decisions within those constraints and must validate the result visually when the application can run. Cursor is a sequential implementation worker. Do not let Codex and Cursor edit the same checkout at the same time.
 
 ## Prerequisites
 
@@ -34,10 +34,12 @@ Do not default to creating `docs/implementation-plan.md` in the target repositor
 ## Objective
 ## Confirmed Findings
 ## Design Decisions
+## Visual Design Brief
 ## Relevant Files
 ## Implementation Steps
 ## Constraints
 ## Reference Implementations
+## Visual Verification
 ## Must Verify Before Editing
 ## Do Not Re-investigate Unless Inconsistent
 ## Verification Commands
@@ -46,15 +48,35 @@ Do not default to creating `docs/implementation-plan.md` in the target repositor
 
 Include only decisions, current facts, references, and checks that Cursor needs. If a material design decision remains open, resolve it with the user before delegation.
 
+For UI work, keep product and engineering decisions separate from visual decisions. Codex must fix the user goal, primary workflow, behavior invariants, accessibility requirements, existing design-system boundaries, and explicit non-goals. Cursor may choose layout, spacing, typography, color treatment, component composition, and visual hierarchy within those boundaries. Do not delegate an unbounded redesign when the task only asks for local polish.
+
+When the target is WPF, tell Cursor to load `wpf-polish` for screens and visual improvements, or `wpf-app-design` only for new application foundations. Include a `Visual Design Brief` with:
+
+```markdown
+## Visual Design Brief
+- User and primary task:
+- Existing comparable screens:
+- Reference images or reference UI:
+- Visual direction and hierarchy:
+- States that must be clear:
+- Cursor may decide:
+- Must preserve:
+- Explicitly avoid:
+- Visual acceptance criteria:
+```
+
+Do not rely on adjectives such as “modern” or “いい感じ” alone. Reference concrete screens or images, identify what matters in them, and state how visual success will be judged. Use absolute paths for local reference images so Cursor can open them.
+
 ## Safe delegation workflow
 
 1. Investigate the target repository and applicable `AGENTS.md` instructions. Use the repository's configured semantic analysis tools and verify uncertain external APIs before making the design decision.
-2. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file in `Relevant Files`.
+2. For UI work, inspect the closest comparable screen and any supplied reference images before writing the Brief. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file in `Relevant Files`.
 3. Run `git status --short`. If an intended modified file already has staged or unstaged changes, do not delegate directly into that checkout. Ask for direction or use a clean worktree; unrelated existing changes may remain but must be recorded in the artifact baseline.
 4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The C# CLI streams readable lines there, starts a small always-on-top WPF progress viewer, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live. Closing the viewer never interrupts Cursor.
-5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
-6. After Cursor exits, review `cursor-result.md`, the baseline and after Git snapshots, `git diff`, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change.
-7. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
+5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. For UI work, require it to inspect the existing visual system before editing, run the application when possible, inspect a screenshot or live screen, compare it with the visual acceptance criteria, and make up to three focused visual refinement passes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
+6. If runtime or screenshot verification is unavailable, require Cursor to report the exact command, error, and verification state instead of claiming visual validation.
+7. After Cursor exits, review `cursor-result.md`, the baseline and after Git snapshots, `git diff`, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change. Confirm that any visual changes preserve bindings, commands, keyboard behavior, accessibility, and workflow states.
+8. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
 
 ## Invoke Cursor
 
@@ -91,4 +113,5 @@ progress-test-result.json (only with -ProgressTestMode)
 - Compare Git state before and after delegation; identify changes outside the requested scope.
 - Confirm build/test evidence and distinguish source failures from environment failures such as locked outputs.
 - Check affected symbols with the repository's configured analysis tools after edits.
+- For UI work, confirm the visual acceptance criteria, reference-image comparison, runtime/screenshot status, and any visual refinements reported by Cursor.
 - Report the Cursor exit code, reviewed diff, validation commands and results, artifact path, and any unverified areas.

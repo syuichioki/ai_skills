@@ -5,7 +5,7 @@
 
 - 意味のあるコード編集、複数ファイルの変更、ビルドまたはテストを伴う実装は、利用可能な場合に `delegate-to-cursor` Skill への委譲を検討する。
 - 一行の単純な修正や、Codexが直接変更する方が明確かつ効率的な作業は、無理に委譲しない。
-- 設計判断、影響範囲の整理、Cursorへ渡すImplementation Briefの作成、実装後レビューはCodexが担当する。
+- プロダクト要件、挙動、アーキテクチャ制約、影響範囲の整理、Cursorへ渡すImplementation Briefの作成、実装後レビューはCodexが担当する。UIタスクでは、制約内のレイアウト、余白、色、タイポグラフィ、視覚階層などの視覚設計判断をCursorに委譲してよい。
 - Cursorへ委譲しても、最終成果物の確認責任はCodexに残る。
 - ユーザーによる計画承認が必要な作業では、承認前に実装やCursorへの委譲を開始しない。
 
@@ -25,16 +25,18 @@ Cursorへ渡す実装タスクのプロンプトは、次のマーカーで開�
 - `Confirmed Findings`
 - `Root Cause`
 - `Design Decisions`
+- `Visual Design Brief`（UIタスクの場合）
 - `Relevant Files and Symbols`
 - `Implementation Steps`
 - `Constraints and Out-of-Scope Items`
 - `Reference Code`
+- `Visual Verification`（UIタスクの場合）
 - `Must Verify Before Editing`
 - `Do Not Re-investigate Unless Inconsistent`
 - `Verification Commands`
 - `Completion Criteria`
 
-Briefには、対象ファイルとシンボル、現在と期待する動作、設計判断、検証方法を判明している範囲で具体的に記載する。確認済み事項と推測を区別し、「調査して修正してください」だけの曖昧な依頼を渡さない。Briefと現在のソースが矛盾する場合は、現在のソース、設定、差分、ビルド、テストを正とする。
+Briefには、対象ファイルとシンボル、現在と期待する動作、設計判断、検証方法を判明している範囲で具体的に記載する。UIタスクでは、既存画面、参考画像、Cursorが決定してよい視覚範囲、維持すべき挙動、視覚的な受け入れ基準も記載する。確認済み事項と推測を区別し、「調査して修正してください」だけの曖昧な依頼を渡さない。Briefと現在のソースが矛盾する場合は、現在のソース、設定、差分、ビルド、テストを正とする。
 
 ### 同時編集の防止
 
@@ -44,7 +46,7 @@ Briefには、対象ファイルとシンボル、現在と期待する動作、
 
 ### Cursorから取得する結果
 
-Cursorには、変更したファイル、実装内容、実行コマンド、ビルド・テスト・静的解析・フォーマット結果、実行できなかったコマンドと理由、残る問題・仮定・不確実性を報告させる。
+Cursorには、変更したファイル、実装内容、実行コマンド、ビルド・テスト・静的解析・フォーマット結果、UIタスクでの視覚的な変更点、スクリーンショットまたは実行画面の確認結果、実行できなかったコマンドと理由、残る問題・仮定・不確実性を報告させる。
 
 ### 委譲後のCodexレビュー
 
