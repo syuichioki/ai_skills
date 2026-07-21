@@ -218,3 +218,36 @@ wpf Cursor guidance
         $threw | Should Be $true
     }
 }
+
+Describe 'Visual design delegation contract' {
+    $skillPath = Join-Path $PSScriptRoot '..\SKILL.md'
+    $codexGuidancePath = Join-Path $PSScriptRoot '..\..\..\..\.codex\AGENTS.md'
+    $cursorGuidancePath = Join-Path $PSScriptRoot '..\..\..\..\.cursor\AGENTS.md'
+
+    It 'SkillはUI向けの視覚Briefと反復検証を定義する' {
+        $content = Get-Content -LiteralPath $skillPath -Raw
+
+        $content | Should Match 'Visual Design Brief'
+        $content | Should Match 'Visual Verification'
+        $content | Should Match 'up to three focused visual refinement passes'
+        $content | Should Match 'wpf-polish'
+        $content | Should Match 'absolute paths for local reference images'
+    }
+
+    It 'Codex側の委譲ガイダンスは視覚設計をCursorへ委譲できる' {
+        $content = Get-Content -LiteralPath $codexGuidancePath -Raw
+
+        $content | Should Match 'Visual Design Brief'
+        $content | Should Match 'Visual Verification'
+        $content | Should Match '視覚設計判断をCursorに委譲'
+        $content | Should Match 'スクリーンショットまたは実行画面'
+    }
+
+    It 'Cursor側の委譲ガイダンスはUIの視覚反復を要求する' {
+        $content = Get-Content -LiteralPath $cursorGuidancePath -Raw
+
+        $content | Should Match 'Visual Design Brief'
+        $content | Should Match '最大3回まで視覚的な改善を反復'
+        $content | Should Match 'スクリーンショットまたは実行画面'
+    }
+}
