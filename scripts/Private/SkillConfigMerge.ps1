@@ -5,8 +5,8 @@ function ConvertTo-OrderedHashtableFromObject {
     if ($null -eq $InputObject) { return $null }
     if ($InputObject -is [hashtable]) { return $InputObject }
     if ($InputObject -is [System.Collections.IDictionary]) {
-        $map = @{}
-        foreach ($key in $InputObject.Keys) { $map[$key] = $InputObject[$key] }
+        $map = [ordered]@{}
+        foreach ($key in $InputObject.Keys) { $map[$key] = ConvertTo-OrderedHashtableFromObject -InputObject $InputObject[$key] }
         return $map
     }
     if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
