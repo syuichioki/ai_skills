@@ -10,7 +10,7 @@ function ConvertTo-OrderedHashtableFromObject {
         return $map
     }
     if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
-        $map = @{}
+        $map = [ordered]@{}
         foreach ($prop in $InputObject.PSObject.Properties) {
             $map[$prop.Name] = ConvertTo-OrderedHashtableFromObject -InputObject $prop.Value
         }
