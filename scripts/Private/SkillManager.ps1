@@ -3,6 +3,12 @@
 if (-not (Get-Command Get-CursorGuidanceMergeResult -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'CursorGuidance.ps1')
 }
+if (-not (Get-Command Ensure-SkillPrerequisites -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'SkillBootstrap.ps1')
+}
+if (-not (Get-Command Get-JsonMergeState -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'SkillConfigMerge.ps1')
+}
 
 function Get-SkillCatalogModel {
     [CmdletBinding()]
@@ -175,6 +181,8 @@ function Get-SkillComponentState {
             $state = if (Test-ManifestEqual -Expected $expected -Actual $actual) { 'Installed' } else { 'Changed' }
             return [pscustomobject]@{ State = $state; Path = $destination; Manifest = $manifest; Expected = $expected; Actual = $actual }
         }
+        'JsonMerge' { return Get-JsonMergeState -Component $Component -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot }
+        'TomlTableMerge' { return Get-TomlTableMergeState -Component $Component -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot }
         default { throw "Unsupported catalog component kind: $($Component.Kind)" }
     }
 }
@@ -298,6 +306,16 @@ function Remove-SkillComponentContent {
         return
     }
 
+    if ($Component.Kind -eq 'JsonMerge') {
+        Remove-JsonMergeComponent -Component $Component -Result $Result
+        return
+    }
+
+    if ($Component.Kind -eq 'TomlTableMerge') {
+        Remove-TomlTableMergeComponent -Component $Component -Result $Result
+        return
+    }
+
     if ($Component.Kind -eq 'File') {
         Remove-Item -LiteralPath $Result.Path -Force
         return
@@ -339,6 +357,16 @@ function Install-SkillComponentContent {
         return
     }
 
+    if ($Component.Kind -eq 'JsonMerge') {
+        Install-JsonMergeComponent -Component $Component -Result $Result -RepositoryRoot $RepositoryRoot
+        return
+    }
+
+    if ($Component.Kind -eq 'TomlTableMerge') {
+        Install-TomlTableMergeComponent -Component $Component -Result $Result -RepositoryRoot $RepositoryRoot
+        return
+    }
+
     if ($Component.Kind -eq 'File') {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Result.Path) | Out-Null
         Copy-Item -LiteralPath (Join-Path $RepositoryRoot $Component.Source) -Destination $Result.Path -Force
@@ -364,6 +392,14 @@ function Install-SkillComponentContent {
     throw "Unsupported catalog component kind: $($Component.Kind)"
 }
 
+function Test-PackageHasPreferInstaller {
+    param([Parameter(Mandatory)]$Package, [Parameter(Mandatory)][string]$InstallerName)
+    if ($Package -is [hashtable]) {
+        return ($Package.ContainsKey('PreferInstaller') -and [string]$Package.PreferInstaller -eq $InstallerName)
+    }
+    return (($Package.PSObject.Properties.Name -contains 'PreferInstaller') -and [string]$Package.PreferInstaller -eq $InstallerName)
+}
+
 function Invoke-SkillManagerOperation {
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -373,10 +409,16 @@ function Invoke-SkillManagerOperation {
         [Parameter(Mandatory)][string]$DestinationRoot,
         [switch]$Force,
         [switch]$PromptForForce,
-        [switch]$NoBackup
+        [switch]$NoBackup,
+        [switch]$SkipBootstrap
     )
     $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot
     $destinationRoot = [IO.Path]::GetFullPath($DestinationRoot)
+
+    if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
+        Ensure-SkillPrerequisites -PackageIds $PackageIds -Catalog $catalog -SkipBootstrap:$SkipBootstrap
+    }
+
     $packageStates = @()
     foreach ($id in $PackageIds) {
         $package = $catalog.PackageById[$id]
@@ -386,6 +428,7 @@ function Invoke-SkillManagerOperation {
     $backupRoot = Join-Path $destinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     $backupContext = @{}
     $processedComponentIds = @{}
+    $installerSucceededByPackage = @{}
 
     $modifiedEntries = @()
     foreach ($packageState in $packageStates) {
@@ -424,6 +467,21 @@ function Invoke-SkillManagerOperation {
 
     foreach ($packageState in $packageStates) {
         Write-Host ("{0}: {1} [{2}]" -f $packageState.Package.DisplayName, $packageState.State, $Action)
+        $preferInstallerOk = $false
+        if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (Test-PackageHasPreferInstaller -Package $packageState.Package -InstallerName 'CodeGraph')) {
+            try {
+                $preferInstallerOk = [bool](Invoke-CodeGraphOfficialInstaller)
+                if ($preferInstallerOk) {
+                    Write-Host '  CodeGraph official installer succeeded; managed MCP merge components that declare SkipIfInstallerSucceeded will be skipped.'
+                }
+            }
+            catch {
+                Write-Host ("  CodeGraph official installer failed; falling back to templates. {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+                $preferInstallerOk = $false
+            }
+        }
+        $installerSucceededByPackage[$packageState.Package.Id] = $preferInstallerOk
+
         foreach ($entry in $packageState.Components) {
             $component = $entry.Component
             if ($processedComponentIds.ContainsKey($component.Id)) {
@@ -439,8 +497,20 @@ function Invoke-SkillManagerOperation {
             elseif ($Action -eq 'Uninstall') {
                 $shouldChange = $state -ne 'NotInstalled'
             }
+
+            $skipForInstaller = $false
+            if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and $preferInstallerOk -and $component.ContainsKey('SkipIfInstallerSucceeded') -and [bool]$component.SkipIfInstallerSucceeded) {
+                $skipForInstaller = $true
+                $shouldChange = $false
+            }
+
             if (-not $shouldChange) {
-                Write-Host "  skip $($component.DisplayName) ($state)"
+                if ($skipForInstaller) {
+                    Write-Host "  skip $($component.DisplayName) (official installer)"
+                }
+                else {
+                    Write-Host "  skip $($component.DisplayName) ($state)"
+                }
                 $processedComponentIds[$component.Id] = $true
                 continue
             }
@@ -489,7 +559,7 @@ function Get-SkillPackageRows {
 }
 
 function Invoke-SkillManagerInteractive {
-    param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [switch]$Force, [switch]$NoBackup)
+    param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [switch]$Force, [switch]$NoBackup, [switch]$SkipBootstrap)
     $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot
     $selected = [Collections.Generic.HashSet[string]]::new()
     $cursor = 0
@@ -523,8 +593,22 @@ function Invoke-SkillManagerInteractive {
             Write-Host "Action: $action" -ForegroundColor Cyan
             Write-Host ('Packages: ' + ($ids -join ', '))
             Write-Host 'Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $ids -Catalog $catalog | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', ')
+            if ($action -eq 'Install' -or $action -eq 'Reinstall') {
+                $selectedPrereqs = @(Get-SelectedPackagePrerequisites -PackageIds $ids -Catalog $catalog)
+                if ($selectedPrereqs.Count -gt 0) {
+                    $prereqPlan = @(Get-PrerequisiteInstallPlan -Prerequisites $selectedPrereqs)
+                    if ($prereqPlan.Count -gt 0) {
+                        Write-Host 'Missing prerequisites (will install unless -SkipBootstrap):' -ForegroundColor Yellow
+                        foreach ($item in $prereqPlan) {
+                            Write-Host ("  {0}: {1}" -f $item.DisplayName, $item.Method) -ForegroundColor Yellow
+                        }
+                    }
+                }
+            }
             $confirmation = Read-Host 'Execute? [y/N]'
-            if ($confirmation -match '^(y|yes)$') { Invoke-SkillManagerOperation -Action $action -PackageIds $ids -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup }
+            if ($confirmation -match '^(y|yes)$') {
+                Invoke-SkillManagerOperation -Action $action -PackageIds $ids -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+            }
             else { Write-Host 'Canceled.' }
             [void](Read-Host 'Press Enter to continue')
             $action = $null

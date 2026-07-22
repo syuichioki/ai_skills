@@ -73,3 +73,45 @@ Apply only the sections relevant to the request. Do not add unnecessary foundati
 - Preserve the existing architecture and project conventions. A Skill is not permission to replace working patterns or introduce a second framework.
 - Apply the smallest coherent change, and distinguish source review, build verification, tests, runtime smoke testing, and visual inspection honestly.
 <!-- AI_SKILLS_WPF_CODEX_RULES_END -->
+
+<!-- AI_SKILLS_MCP_SERENA_START -->
+## MCP: Serena
+
+Actively use Serena for semantic navigation, symbol-level edits, safe rename/reference updates, and local structure checks (including when preparing or verifying an Implementation Brief). Prefer CodeGraph for call/impact graphs when indexed; use Serena alongside or when the graph is unavailable.
+
+### Project lifecycle
+
+- If the repository has no `.serena` directory (or no `.serena/project.yml`), initialize before relying on Serena: run `serena project index` from the project root (creates the project if needed; `serena project create --index` is also acceptable).
+- At the start of work on a repository, activate the Serena project (MCP `activate_project`, or an explicit activate instruction) unless the MCP server was already started with `--project` / `--project-from-cwd` for that root.
+
+Do not use Serena for third-party library documentation (Context7) or large log/output analysis (Context Mode).
+<!-- AI_SKILLS_MCP_SERENA_END -->
+
+<!-- AI_SKILLS_MCP_CONTEXT_MODE_START -->
+## MCP: Context Mode
+
+Actively use Context Mode (`ctx_execute`, `ctx_batch_execute`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`, and related tools) as the default path for multi-file analysis, log/dump inspection, and any tool output that would flood the context window. Prefer writing analysis in a sandbox and returning a summary over bulk Read/Grep dumps.
+
+Do not force Context Mode for a small single-file read or a trivial one-shot grep.
+<!-- AI_SKILLS_MCP_CONTEXT_MODE_END -->
+
+<!-- AI_SKILLS_MCP_CONTEXT7_START -->
+## MCP: Context7
+
+Use Context7 when coding against external libraries or frameworks and you need current, version-specific documentation (`resolve-library-id`, `query-docs`).
+
+Requires `CONTEXT7_API_KEY` in the user environment. Do not use Context7 to explore this repository's own code (use CodeGraph / Serena / Context Mode instead).
+<!-- AI_SKILLS_MCP_CONTEXT7_END -->
+
+<!-- AI_SKILLS_MCP_CODEGRAPH_START -->
+## MCP: CodeGraph
+
+Actively use CodeGraph for callers/callees, impact analysis, and symbol exploration via the local code graph. Prefer it before broad multi-file greps when the project is available to index.
+
+### Project lifecycle
+
+- If the repository has no `.codegraph` directory, run `codegraph init` before relying on CodeGraph tools.
+- After finishing substantive code work on the repository, run `codegraph sync` so the graph reflects the latest edits.
+
+If init/sync fails, fall back to Serena or scoped local search. Do not use CodeGraph for third-party docs (Context7).
+<!-- AI_SKILLS_MCP_CODEGRAPH_END -->

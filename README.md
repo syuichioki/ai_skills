@@ -1,34 +1,29 @@
 # ai_skills
 
-CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示するローカルツールを管理します。
+CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示するローカルツール、および Codex / Cursor 向け MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph）を管理します。
 
 ## セットアップ
 
-Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です。次の同期スクリプトは、C# CLIとWPFビューアをRelease公開してから、委譲SkillとWPF開発用Skill・ルールとともに利用者プロファイルへ配置します。
+Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委譲 CLI / WPF ビューア用）。次の同期スクリプトは、C# CLIとWPFビューアをRelease公開してから、カタログ上の**全パッケージ**（委譲・WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。MCP を入れたくない場合は後述の `Manage-Skills.ps1` で個別選択するか、`-SkipBootstrap` を付けて前提導入だけ避けてください。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Copy-CodexSkills.ps1'
 ```
 
-配置先は次のとおりです。公開済みEXEはリポジトリへコミットしません。
+配置先の例:
 
-- `%USERPROFILE%\.codex\skills\delegate-to-cursor`
-- `%USERPROFILE%\.codex\skills\wpf-app-design`
-- `%USERPROFILE%\.codex\skills\wpf-polish`
+- `%USERPROFILE%\.codex\skills\delegate-to-cursor` / `wpf-*` / `serena` / `context-mode` / `context7` / `codegraph`
 - `%USERPROFILE%\.codex\tools\cursor-delegate`
-- `%USERPROFILE%\.codex\AGENTS.md` 内のCursor実装委譲ルール
-- `%USERPROFILE%\.codex\AGENTS.md` 内のWPF開発ルール
-- `%USERPROFILE%\.cursor\AGENTS.md` 内のCodex委譲ルール
-- `%USERPROFILE%\.cursor\AGENTS.md` 内のWPF開発ルール
-- `%USERPROFILE%\.cursor\rules\wpf-development.mdc`
-- `%USERPROFILE%\.cursor\skills\wpf-app-design`
-- `%USERPROFILE%\.cursor\skills\wpf-polish`
+- `%USERPROFILE%\.codex\AGENTS.md` 内の委譲・WPF・MCP ルーティングブロック
+- `%USERPROFILE%\.codex\config.toml` 内の管理対象 `mcp_servers.*`（キー単位マージ）
+- `%USERPROFILE%\.cursor\AGENTS.md` / `skills\` / `rules\`
+- `%USERPROFILE%\.cursor\mcp.json` / `hooks.json`（キー単位マージ）
 
-既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` は全体を上書きせず、マーカー付きの管理ブロックだけを追加または更新します。Codex側の既存マーカーなし `Cursor implementation delegation` 節は、マーカー付きルールへ移行します。Cursor側のマーカーなし `Codex委譲モード` 記載はユーザー管理の内容として保持します。WPFルールは `AI_SKILLS_WPF_CODEX_RULES_START/END` または `AI_SKILLS_WPF_CURSOR_RULES_START/END` ブロックとして管理します。変更内容だけを確認する場合は `-WhatIf` を指定してください。
+既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` および MCP 設定は全体を上書きせず、管理ブロック / 管理キーだけを追加または更新します。
 
 ### Skillの個別管理
 
-引数なしで実行すると、矢印キーで移動し、Spaceで複数選択、`I`／`R`／`U`でインストール・再インストール・アンインストール、Enterで確認画面、`Q`で終了するコンソール管理画面を開きます。
+引数なしで実行すると、矢印キーで移動し、Spaceで複数選択、`I`／`R`／`U`でインストール・再インストール・アンインストール、Enterで確認画面、`Q`で終了するコンソール管理画面を開きます。確認画面には不足前提と導入手段（winget / npm）も表示されます。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1'
@@ -41,14 +36,50 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です。次
   -Action Install -SkillId codex.wpf-polish
 
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId mcp.serena,mcp.codegraph
+
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
   -Action Uninstall -SkillId cursor.wpf-app-design -WhatIf
 ```
 
-管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で判定します。マーカーだけではSkill本体の状態を判定できないため、欠落・変更・余分なファイルも検出します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。既存のAGENTS全体は保持し、管理ブロックだけを追加・更新・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
+`-SkipBootstrap` を付けると、不足前提があっても winget / npm による自動導入を行いません（上級者・CI 用）。
 
-対話型のReInstallで差分が検出された場合は、対象と状態を表示したうえで、バックアップを作成して`-Force`相当で続行するか確認します。`-NonInteractive`などの自動実行では、確認なしに上書きせず従来どおりエラーで停止します。
+管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で、MCP JSON/TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
 
-利用者向けの個別項目は、Codexの`delegate-to-cursor`、CodexのWPF Skill、CursorのWPF Skillです。委譲用AGENTS、Cursorルール、CLI／WPFビューアなどの共有資材は、選択したSkillの依存項目として自動処理されます。正式な管理元は`.codex`／`.cursor`配下で、`temp`は使用しません。
+利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、および MCP 4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したSkillの依存項目として自動処理されます。
+
+## MCP 開発ツール（素の Windows 向け）
+
+| Skill ID | 内容 | 自動導入する前提 |
+|---|---|---|
+| `mcp.serena` | Serena MCP + AGENTS/skills | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
+| `mcp.context-mode` | Context Mode MCP + hooks + rule | Node.js LTS（winget）、`npm i -g context-mode` |
+| `mcp.context7` | Context7 MCP + rule | Node.js LTS（`npx`） |
+| `mcp.codegraph` | CodeGraph MCP（公式 `codegraph install` 優先、失敗時テンプレ） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
+
+### winget が無い場合
+
+Node.js / Git の自動導入には winget（App Installer）が必要です。
+
+- Microsoft Store: `ms-windows-store://pdp/?productid=9NBLGGH4NNS1`
+- Web: https://apps.microsoft.com/detail/9nblggh4nns1
+
+`uv` だけは winget 失敗時に Astral の公式 PowerShell インストーラへフォールバックします。
+
+### Context7 API キー
+
+Context7 はユーザー環境変数 `CONTEXT7_API_KEY` が必要です（リポジトリや設定ファイルに秘密情報は書きません）。キー設定後に Codex / Cursor を再起動してください。
+
+### Context Mode（Codex hooks）
+
+Codex で Context Mode の hook ルーティングを有効にする場合、`%USERPROFILE%\.codex\config.toml` で `[features] hooks = true`（環境により `plugin_hooks` も）を確認してください。MCP エントリと `hooks.json` はパッケージ導入時にマージされます。
+
+### 導入後の確認
+
+1. Codex / Cursor を再起動する
+2. Cursor: Settings → MCP で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認
+3. Context Mode: エージェントで `ctx stats`
+4. CodeGraph: 各リポジトリで一度 `codegraph init` のあと `codegraph status`
 
 ## 委譲と進捗表示
 

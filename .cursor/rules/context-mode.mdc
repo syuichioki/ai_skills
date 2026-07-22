@@ -1,0 +1,10 @@
+---
+description: Route large tool outputs and batch analysis through Context Mode (ctx_execute, ctx_batch_execute, ctx_search) instead of dumping raw logs or mass file reads into context.
+alwaysApply: false
+---
+
+# Context Mode
+
+When analyzing large outputs, many files, logs, or fetch results, prefer Context Mode MCP tools (`ctx_execute`, `ctx_batch_execute`, `ctx_execute_file`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`) over reading entire payloads into the conversation.
+
+Do not use Context Mode for small single-file reads or simple greps that fit easily in context.
