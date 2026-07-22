@@ -1,0 +1,14 @@
+---
+description: Use Context7 MCP for up-to-date external library and framework documentation before coding against third-party APIs.
+alwaysApply: false
+globs:
+  - "**/*.{cs,csproj,fs,fsproj,js,jsx,ts,tsx,py,go,rs,java,kt,rb,php}"
+---
+
+# Context7
+
+When the task depends on an external library or framework API, use Context7 (`resolve-library-id`, `query-docs`) to fetch current documentation instead of relying on training memory.
+
+Do not use Context7 to explore this repository's own source code (use CodeGraph or Serena for that).
+
+Requires `CONTEXT7_API_KEY` in the user environment.

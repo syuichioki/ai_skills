@@ -7,9 +7,13 @@ Describe 'Skill catalog and state inspection' {
     }
 
     It 'Codex/Cursorの利用者向けSkillを列挙できる' {
-        @($catalog.Packages).Count | Should Be 5
+        @($catalog.Packages).Count | Should Be 9
         (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'codex.wpf-app-design') | Should Be $true
         (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'cursor.wpf-polish') | Should Be $true
+        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.serena') | Should Be $true
+        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.context-mode') | Should Be $true
+        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.context7') | Should Be $true
+        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.codegraph') | Should Be $true
     }
 
     It 'Skillの欠落、完全一致、余分なファイルを判定できる' {
@@ -124,5 +128,117 @@ Describe 'Individual Skill operations' {
         Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.wpf-app-design', 'codex.wpf-polish') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup
         (Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\wpf-app-design')) | Should Be $false
         (Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\wpf-polish')) | Should Be $false
+    }
+}
+
+Describe 'MCP JsonMerge and TomlTableMerge' {
+    It 'JsonMergeは既存キーを保持しつつ管理キーだけupsertする' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $component = $catalog.ComponentById['component.cursor.serena-mcp']
+        $destinationRoot = Join-Path $TestDrive 'json-merge'
+        $dest = Join-Path $destinationRoot $component.Destination
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Set-Content -LiteralPath $dest -Value (@{ mcpServers = @{ other = @{ command = 'keep-me' } } } | ConvertTo-Json -Depth 5)
+
+        $before = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $before.State | Should Be 'NotInstalled'
+        Install-JsonMergeComponent -Component $component -Result $before -RepositoryRoot $repositoryRoot
+
+        $after = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $after.State | Should Be 'Installed'
+        $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
+        $json.mcpServers.serena.command | Should Be 'uvx'
+        $json.mcpServers.other.command | Should Be 'keep-me'
+
+        Remove-JsonMergeComponent -Component $component -Result $after
+        $removed = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
+        ($removed.mcpServers.PSObject.Properties.Name -contains 'serena') | Should Be $false
+        $removed.mcpServers.other.command | Should Be 'keep-me'
+    }
+
+    It 'TomlTableMergeは既存テーブルを保持しつつ管理テーブルだけupsertする' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $component = $catalog.ComponentById['component.codex.serena-mcp']
+        $destinationRoot = Join-Path $TestDrive 'toml-merge'
+        $dest = Join-Path $destinationRoot $component.Destination
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Set-Content -LiteralPath $dest -Value @"
+oss_provider = `"ollama`"
+
+[mcp_servers.node_repl]
+command = `"keep-me`"
+"@
+
+        $before = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $before.State | Should Be 'NotInstalled'
+        Install-TomlTableMergeComponent -Component $component -Result $before -RepositoryRoot $repositoryRoot
+
+        $after = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $after.State | Should Be 'Installed'
+        $text = Get-Content -Raw -LiteralPath $dest
+        $text | Should Match 'mcp_servers\.serena'
+        $text | Should Match 'mcp_servers\.node_repl'
+        $text | Should Match 'oss_provider'
+
+        Remove-TomlTableMergeComponent -Component $component -Result $after
+        $removed = Get-Content -Raw -LiteralPath $dest
+        $removed | Should Not Match 'mcp_servers\.serena'
+        $removed | Should Match 'mcp_servers\.node_repl'
+    }
+
+    It 'mcp.serenaインストールでguidanceとMCP設定を配置できる' {
+        $destinationRoot = Join-Path $TestDrive 'mcp-serena'
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+
+        Select-String -LiteralPath (Join-Path $destinationRoot '.codex\AGENTS.md') -Pattern 'AI_SKILLS_MCP_SERENA_START' -Quiet | Should Be $true
+        Select-String -LiteralPath (Join-Path $destinationRoot '.cursor\AGENTS.md') -Pattern 'AI_SKILLS_MCP_SERENA_START' -Quiet | Should Be $true
+        Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\serena\SKILL.md') | Should Be $true
+        $cursorMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.cursor\mcp.json') | ConvertFrom-Json
+        $cursorMcp.mcpServers.serena.command | Should Be 'uvx'
+        (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'mcp_servers\.serena'
+    }
+}
+
+Describe 'Prerequisite bootstrap planning' {
+    It '利用可能なコマンドは導入計画から除外する' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds @('mcp.serena') -Catalog $catalog)
+        ($prereqs.Count -gt 0) | Should Be $true
+        Mock -CommandName Test-SkillCommandAvailable -MockWith { $true }
+        $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs)
+        $plan.Count | Should Be 0
+    }
+
+    It '不足前提の導入手段を組み立てる' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds @('mcp.serena', 'mcp.context-mode') -Catalog $catalog)
+        Mock -CommandName Test-SkillCommandAvailable -MockWith { $false }
+        $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs)
+        ($plan.Count -gt 0) | Should Be $true
+        ($plan | Where-Object { $_.Id -eq 'uv' }).Method | Should Match 'winget'
+        ($plan | Where-Object { $_.Id -eq 'context-mode' }).Method | Should Match 'npm'
+    }
+
+    It 'SkipBootstrap時に不足前提があると失敗する' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        Mock -CommandName Test-SkillCommandAvailable -MockWith { $false }
+        $threw = $false
+        try {
+            Ensure-SkillPrerequisites -PackageIds @('mcp.serena') -Catalog $catalog -SkipBootstrap
+        }
+        catch {
+            $threw = $true
+        }
+        $threw | Should Be $true
+    }
+
+    It 'Prerequisites無しパッケージでも導入計画を空で取得できる' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds @('codex.delegate-to-cursor') -Catalog $catalog)
+        $prereqs.Count | Should Be 0
+        $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs)
+        $plan.Count | Should Be 0
+        $nullPlan = @(Get-PrerequisiteInstallPlan -Prerequisites $null)
+        $nullPlan.Count | Should Be 0
     }
 }
