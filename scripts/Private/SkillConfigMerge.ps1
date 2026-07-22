@@ -118,9 +118,18 @@ function Get-JsonMergeState {
         if (-not $sourceHooksPresent) {
             throw "JsonMerge source for '$($Component.Id)' does not contain managed hook commands matching '$prefix'."
         }
+
         $destHas = Test-HooksContainManagedCommands -Document $destDoc -Substring $prefix
-        $state = if ($destHas) { 'Installed' } else { 'NotInstalled' }
-        # Changed if destination has managed hooks but source fragment differs substantially — treat presence as Installed for stability
+        if (-not $destHas) {
+            $state = 'NotInstalled'
+        }
+        else {
+            # Determine whether applying the managed-hook merge would actually change the destination.
+            $mergedDoc = ConvertFrom-JsonHashtable -Json (ConvertTo-PrettyJson -InputObject $destDoc)
+            Merge-ManagedHooksIntoDocument -DestinationDocument $mergedDoc -SourceDocument $sourceDoc -Substring $prefix
+            $state = if (Test-JsonSubtreeEqual -Expected $mergedDoc -Actual $destDoc) { 'Installed' } else { 'Changed' }
+        }
+
         return [pscustomobject]@{
             State = $state
             Path = $destinationPath
