@@ -10,7 +10,8 @@ param(
 
     [switch]$NonInteractive,
     [switch]$Force,
-    [switch]$NoBackup
+    [switch]$NoBackup,
+    [switch]$SkipBootstrap
 )
 
 Set-StrictMode -Version Latest
@@ -24,7 +25,7 @@ if ($null -ne $SkillId) {
 }
 
 if (-not $NonInteractive -and [string]::IsNullOrWhiteSpace($Action) -and $skillIds.Count -eq 0) {
-    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup
+    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
     return
 }
 
@@ -35,4 +36,4 @@ if ($skillIds.Count -eq 0) {
     throw '-SkillId is required for non-interactive operation.'
 }
 
-Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup
+Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
