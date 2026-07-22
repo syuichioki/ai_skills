@@ -197,6 +197,25 @@ command = `"keep-me`"
         $cursorMcp.mcpServers.serena.command | Should Be 'uvx'
         (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'mcp_servers\.serena'
     }
+
+    It 'HooksByCommandのJsonMergeでmanaged hookだけを追加し、既存hookは保持できる' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $component = $catalog.ComponentById['component.cursor.context-mode-hooks']
+        $destinationRoot = Join-Path $TestDrive 'hooks-merge'
+        $dest = Join-Path $destinationRoot $component.Destination
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Set-Content -LiteralPath $dest -Value (@{ version = 1; hooks = @{ preToolUse = @(@{ command = 'keep-me' }) } } | ConvertTo-Json -Depth 10)
+
+        $before = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $before.State | Should Be 'NotInstalled'
+        Install-JsonMergeComponent -Component $component -Result $before -RepositoryRoot $repositoryRoot
+
+        $after = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $after.State | Should Be 'Installed'
+        $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
+        (@($json.hooks.preToolUse | ForEach-Object { $_.command }) -contains 'keep-me') | Should Be $true
+        (@($json.hooks.preToolUse | ForEach-Object { $_.command }) -contains 'context-mode hook cursor pretooluse') | Should Be $true
+    }
 }
 
 Describe 'Prerequisite bootstrap planning' {
