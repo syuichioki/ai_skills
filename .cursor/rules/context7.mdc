@@ -1,14 +1,13 @@
 ---
-description: Use Context7 MCP for up-to-date external library and framework documentation before coding against third-party APIs.
+description: Keep Context7 routing and operation details in AGENTS.md and the Context7 skill.
 alwaysApply: false
 globs:
   - "**/*.{cs,csproj,fs,fsproj,js,jsx,ts,tsx,py,go,rs,java,kt,rb,php}"
 ---
 
-# Context7
+# Context7 compatibility rule
 
-When the task depends on an external library or framework API, use Context7 (`resolve-library-id`, `query-docs`) to fetch current documentation instead of relying on training memory.
+This rule intentionally contains no independent routing policy or operation steps.
 
-Do not use Context7 to explore this repository's own source code (use CodeGraph or Serena for that).
-
-Requires `CONTEXT7_API_KEY` in the user environment.
+- Use `.cursor/AGENTS.md` for the decision to use Context7.
+- Use `.cursor/skills/context7/SKILL.md` for setup and query procedures.
