@@ -65,8 +65,7 @@ function Get-FileSha256 {
 
 function Get-NormalizedTextSha256 {
     param([AllowEmptyString()][string]$Content)
-    $normalized = [regex]::Replace($Content, "\r\n?", "
-").Trim()
+    $normalized = [regex]::Replace($Content, "\r\n?", "`n").Trim()
     return Get-Sha256ForBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($normalized))
 }
 

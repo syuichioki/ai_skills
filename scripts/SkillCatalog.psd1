@@ -7,6 +7,8 @@
             DisplayName = 'Codex: delegate-to-cursor'
             Tool = 'Codex'
             Components = @(
+                'component.common.codex-guidance'
+                'component.common.cursor-guidance'
                 'component.codex.delegate-skill'
                 'component.codex.delegation-guidance'
                 'component.cursor.delegation-guidance'
@@ -17,25 +19,25 @@
             Id = 'codex.wpf-app-design'
             DisplayName = 'Codex: wpf-app-design'
             Tool = 'Codex'
-            Components = @('component.codex.wpf-app-design', 'component.codex.wpf-guidance')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-app-design', 'component.codex.wpf-guidance')
         }
         @{
             Id = 'codex.wpf-polish'
             DisplayName = 'Codex: wpf-polish'
             Tool = 'Codex'
-            Components = @('component.codex.wpf-polish', 'component.codex.wpf-guidance')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-polish', 'component.codex.wpf-guidance')
         }
         @{
             Id = 'cursor.wpf-app-design'
             DisplayName = 'Cursor: wpf-app-design'
             Tool = 'Cursor'
-            Components = @('component.cursor.wpf-app-design', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-app-design', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
         }
         @{
             Id = 'cursor.wpf-polish'
             DisplayName = 'Cursor: wpf-polish'
             Tool = 'Cursor'
-            Components = @('component.cursor.wpf-polish', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-polish', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
         }
         @{
             Id = 'mcp.serena'
@@ -58,6 +60,8 @@
                 }
             )
             Components = @(
+                'component.common.codex-guidance'
+                'component.common.cursor-guidance'
                 'component.codex.serena-skill'
                 'component.cursor.serena-skill'
                 'component.codex.serena-guidance'
@@ -86,6 +90,8 @@
                 }
             )
             Components = @(
+                'component.common.codex-guidance'
+                'component.common.cursor-guidance'
                 'component.codex.context-mode-skill'
                 'component.cursor.context-mode-skill'
                 'component.codex.context-mode-guidance'
@@ -111,6 +117,8 @@
                 }
             )
             Components = @(
+                'component.common.codex-guidance'
+                'component.common.cursor-guidance'
                 'component.codex.context7-skill'
                 'component.cursor.context7-skill'
                 'component.codex.context7-guidance'
@@ -141,6 +149,8 @@
                 }
             )
             Components = @(
+                'component.common.codex-guidance'
+                'component.common.cursor-guidance'
                 'component.codex.codegraph-skill'
                 'component.cursor.codegraph-skill'
                 'component.codex.codegraph-guidance'
@@ -152,6 +162,24 @@
     )
 
     Components = @(
+        @{
+            Id = 'component.common.codex-guidance'
+            DisplayName = 'Common agent guidance for Codex'
+            Kind = 'GuidanceBlock'
+            Source = 'config/AGENTS.common.md'
+            Destination = '.codex/AGENTS.md'
+            StartMarker = '<!-- AI_SKILLS_COMMON_GUIDANCE_START -->'
+            EndMarker = '<!-- AI_SKILLS_COMMON_GUIDANCE_END -->'
+        }
+        @{
+            Id = 'component.common.cursor-guidance'
+            DisplayName = 'Common agent guidance for Cursor'
+            Kind = 'GuidanceBlock'
+            Source = 'config/AGENTS.common.md'
+            Destination = '.cursor/AGENTS.md'
+            StartMarker = '<!-- AI_SKILLS_COMMON_GUIDANCE_START -->'
+            EndMarker = '<!-- AI_SKILLS_COMMON_GUIDANCE_END -->'
+        }
         @{
             Id = 'component.codex.delegate-skill'
             DisplayName = 'Codex delegate-to-cursor Skill'

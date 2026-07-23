@@ -33,12 +33,13 @@ Do not default to creating `docs/implementation-plan.md` in the target repositor
 
 ## Objective
 ## Confirmed Findings
+## Root Cause
 ## Design Decisions
 ## Visual Design Brief
-## Relevant Files
+## Relevant Files and Symbols
 ## Implementation Steps
-## Constraints
-## Reference Implementations
+## Constraints and Out-of-Scope Items
+## Reference Code
 ## Visual Verification
 ## Must Verify Before Editing
 ## Do Not Re-investigate Unless Inconsistent
@@ -70,7 +71,7 @@ Do not rely on adjectives such as “modern” or “いい感じ” alone. Refe
 ## Safe delegation workflow
 
 1. Investigate the target repository and applicable `AGENTS.md` instructions. Use the repository's configured semantic analysis tools and verify uncertain external APIs before making the design decision.
-2. For UI work, inspect the closest comparable screen and any supplied reference images before writing the Brief. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file in `Relevant Files`.
+2. For UI work, inspect the closest comparable screen and any supplied reference images before writing the Brief. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file and symbol in `Relevant Files and Symbols`.
 3. Run `git status --short`. If an intended modified file already has staged or unstaged changes, do not delegate directly into that checkout. Ask for direction or use a clean worktree; unrelated existing changes may remain but must be recorded in the artifact baseline.
 4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The C# CLI streams readable lines there, starts a small always-on-top WPF progress viewer, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live. Closing the viewer never interrupts Cursor.
 5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. For UI work, require it to inspect the existing visual system before editing, run the application when possible, inspect a screenshot or live screen, compare it with the visual acceptance criteria, and make up to three focused visual refinement passes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.

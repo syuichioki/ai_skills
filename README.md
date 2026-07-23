@@ -15,11 +15,14 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 - `%USERPROFILE%\.codex\skills\delegate-to-cursor` / `wpf-*` / `serena` / `context-mode` / `context7` / `codegraph`
 - `%USERPROFILE%\.codex\tools\cursor-delegate`
 - `%USERPROFILE%\.codex\AGENTS.md` 内の委譲・WPF・MCP ルーティングブロック
+- `config/AGENTS.common.md` を元にした共通AGENTSルーティングブロック（Codex/Cursor双方）
 - `%USERPROFILE%\.codex\config.toml` 内の管理対象 `mcp_servers.*`（キー単位マージ）
 - `%USERPROFILE%\.cursor\AGENTS.md` / `skills\` / `rules\`
 - `%USERPROFILE%\.cursor\mcp.json` / `hooks.json`（キー単位マージ）
 
 既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` および MCP 設定は全体を上書きせず、管理ブロック / 管理キーだけを追加または更新します。
+
+共通エージェント方針は `config/AGENTS.common.md` で英語管理し、インストーラが `%USERPROFILE%\.codex\AGENTS.md` と `%USERPROFILE%\.cursor\AGENTS.md` の共通管理ブロックへ反映します。指示文は英語、ユーザー向け回答・作業報告・レビュー結果は日本語です。`delegate-to-cursor`、WPF、各MCPの実行詳細はそれぞれのツール固有ブロックで管理します。
 
 ### Skillの個別管理
 
@@ -56,6 +59,16 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 | `mcp.context-mode` | Context Mode MCP + hooks + rule | Node.js LTS（winget）、`npm i -g context-mode` |
 | `mcp.context7` | Context7 MCP + rule | Node.js LTS（`npx`） |
 | `mcp.codegraph` | CodeGraph MCP（公式 `codegraph install` 優先、失敗時テンプレ） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
+
+### MCPの利用方針
+
+MCPは単一の検索順位ではなく、タスクの種類に応じて利用します。利用可能な場合は積極的に使い、未導入または失敗時はスコープを絞ったローカル手段へフォールバックします。
+
+- リポジトリ構造・依存関係・影響範囲: CodeGraph
+- シンボル定義・参照・安全なリネーム: Serena
+- 大量ファイル・大きなログ・大量出力: Context Mode
+- 外部ライブラリ・フレームワーク文書: Context7
+- Web検索: MCPで解決できない場合、公式情報が必要な場合、または明示的に依頼された場合
 
 ### winget が無い場合
 

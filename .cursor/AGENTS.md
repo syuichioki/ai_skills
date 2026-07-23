@@ -1,57 +1,74 @@
 <!-- AI_SKILLS_CODEX_DELEGATION_MODE_START -->
-## Codex委譲モード
+# Cursor Operating Modes
 
-プロンプトに `[CODEX_DELEGATED_TASK]` が含まれている場合は、Codex委譲モードとして実行してください。Codexが事前にコードベースの調査、設計判断、Cursor Implementation Briefの作成を行っていることを前提とします。
+## Normal mode
 
-### 基本動作
+When the prompt does not contain `[CODEX_DELEGATED_TASK]`, work in normal mode. Perform the necessary investigation, impact analysis, planning, implementation, and verification yourself.
 
-1. 指定された Cursor Implementation Brief を最初に読み、`Objective`、`Confirmed Findings`、`Design Decisions`、UIタスクの場合は `Visual Design Brief` と `Visual Verification`、`Relevant Files`、`Implementation Steps`、`Constraints`、`Must Verify Before Editing`、`Do Not Re-investigate Unless Inconsistent`、`Verification Commands`、`Completion Criteria` を確認してください。
-2. Brief に記載された対象ファイル、シンボル、変更内容を現在のソースで確認してください。特に `Must Verify Before Editing` の項目は、編集前に必ず現在のコードで検証してください。
-3. Brief が現在のソースと整合している場合、`Do Not Re-investigate Unless Inconsistent` の範囲を広範囲に再調査・再設計せず、実装を開始してください。
-4. 実装、ビルド、テスト、静的解析、必要な範囲の単純な修正を担当してください。
-5. UIタスクでは、Briefの挙動・アーキテクチャ制約を守りながら、レイアウト、余白、色、タイポグラフィ、視覚階層、コンポーネント構成を判断してください。既存の比較対象画面と参考画像を確認し、可能ならアプリを起動してスクリーンショットまたは実行画面を確認し、最大3回まで視覚的な改善を反復してください。
-6. 実装後はGit差分を確認し、計画外の変更が混入していないか確認してください。
-7. 計画から変更する必要が生じた場合は、その理由を作業結果に明記してください。
+For complex changes, investigate the codebase and establish the change strategy before editing.
 
-### 検証コマンドの実行契約
+## Delegated-mode workflow
 
-* Brief に記載されたビルド・テスト・検証コマンドは、提案だけで終わらせず直接実行してください。
-* コマンドが失敗または実行不能な場合は、実行コマンド、作業ディレクトリ、終了コード、関連する標準出力・標準エラーを `Commands and Results` に記載してください。
-* 実際のツールまたはコマンドのエラーを示さずに、「環境制約」だけを理由として検証未実行と報告してはいけません。
+When an Implementation Brief is present, verify only the Brief's target files, symbols, and `Must Verify Before Editing` items unless the current source is inconsistent. Do not repeat broad investigations that the Brief explicitly rules out.
 
-### 作業結果の形式
+After implementation, inspect the Git diff and verify that no unplanned changes were introduced.
 
-Codex委譲モードの最終報告は日本語で、次の見出しを必ず使用してください。
+## GitHub MCP
 
-* `Changed Files`
-* `Commands and Results`
-* `Deviations from Brief`
-* `Issues / Uncertainties`
+Use GitHub MCP for remote repositories, issues, pull requests, reviews, Actions, branches, and commits.
 
-UIタスクでは、視覚的な変更点、採用したデザイン判断、参考画像との比較結果、スクリーンショットまたは実行画面による確認状態も `Commands and Results` または `Issues / Uncertainties` に記載してください。実行できなかった場合は、未検証のままにせず、コマンドとエラーを記載してください。
+Treat local files and the local Git state as authoritative for uncommitted changes. Perform write operations such as creating issues, comments, pull requests, or merges only when explicitly requested.
 
-該当がない見出しも省略せず、`なし` と明記してください。Codexはこの報告を成果物と実際のGit差分に照らしてレビューします。
+## Codex Delegation Mode
 
-### 委譲された計画の扱い
+If the prompt contains `[CODEX_DELEGATED_TASK]`, work in Codex Delegation Mode. Assume that Codex has already investigated the codebase, made the design decisions, and prepared the Cursor Implementation Brief.
 
-* Cursor Implementation Brief は作業指示として尊重してください。
-* Brief を現在のソースより優先して真実として扱わないでください。
-* ファイル、シンボル、API、依存関係などが現在のソースと一致しない場合は、現在のソースを正として扱ってください。
-* 軽微な差異は必要最小限の調査で解決してください。
-* 大きな設計変更が必要になった場合は、独断で全面的な再設計を行わず、その理由を明記してください。
+### Required behavior
 
-### 調査・編集の範囲
+1. Read the Cursor Implementation Brief first. Confirm `Objective`, `Confirmed Findings`, `Root Cause` when applicable, `Design Decisions`, `Visual Design Brief` and `Visual Verification` for UI tasks, `Relevant Files and Symbols`, `Implementation Steps`, `Constraints and Out-of-Scope Items`, `Reference Code`, `Must Verify Before Editing`, `Do Not Re-investigate Unless Inconsistent`, `Verification Commands`, and `Completion Criteria`.
+2. Verify the Brief's target files, symbols, and requested behavior against the current source. Always check every `Must Verify Before Editing` item before editing.
+3. If the Brief agrees with the current source, begin implementation without broad re-investigation or redesign beyond the Brief's scope.
+4. Perform implementation, builds, tests, static analysis, and narrowly scoped fixes required by the Brief.
+5. For UI tasks, preserve the Brief's behavior and architecture constraints while deciding layout, spacing, colors, typography, visual hierarchy, and component composition. Inspect comparison screens and reference images. When possible, run the application and review a screenshot or execution view, with up to three focused visual refinement passes.
+6. Inspect the Git diff after implementation and check for unplanned changes.
+7. Explain any deviation from the Brief in the final report.
 
-* Brief と現在のコードが一致する場合は、Briefの対象箇所と `Must Verify Before Editing` だけを確認し、広範囲な再調査を行わないでください。
-* 対象箇所を特定できない、Briefと現在の構造が異なる、影響範囲の追加確認が必要、または安全なリネーム・参照更新が必要な場合だけ、インストール済みの CodeGraph / Serena を使用してください（詳細は MCP ルーティングブロック）。
-* 追加調査が必要な場合も、対象ファイルとシンボルに限定してください。
+### Verification contract
 
-### 再計画について
+- Execute the build, test, and verification commands specified in the Brief; do not merely suggest them.
+- If a command fails or cannot run, report the command, working directory, exit code, and relevant stdout/stderr under `Commands and Results`.
+- Do not report an environment limitation without showing the actual tool or command error that prevented verification.
 
-* Codexが作成した Cursor Implementation Brief を同じ粒度で作り直さないでください。
-* 実装に必要な小さな手順整理は行って構いません。
-* Brief に不足がある場合は、必要な範囲だけ補完してください。
-* 大きな設計変更が必要になった場合は、勝手に全面的な再設計を行わず、その理由を明示してください。
+### Final report format
+
+The final report must be in Japanese and must include these headings:
+
+- `Changed Files`
+- `Commands and Results`
+- `Deviations from Brief`
+- `Issues / Uncertainties`
+
+Do not omit a heading; write `なし` when there is nothing to report. For UI tasks, include visual changes, design decisions, reference-image comparison, and screenshot or execution-view status under `Commands and Results` or `Issues / Uncertainties`.
+
+### Handling the Brief
+
+- Respect the Cursor Implementation Brief as the implementation instruction.
+- Do not treat the Brief as more authoritative than the current source, configuration, dependencies, or tests.
+- If files, symbols, APIs, or dependencies differ from the Brief, treat the current source as authoritative and resolve minor differences with focused investigation.
+- Do not perform a broad redesign when a major deviation is required; document the reason instead.
+
+### Investigation and editing scope
+
+- When the Brief and current code agree, inspect only the Brief's target area and `Must Verify Before Editing` items.
+- Use CodeGraph or Serena only when the target cannot be located, the Brief conflicts with the current structure, additional impact analysis is required, or a safe rename/reference update is needed.
+- Keep any additional investigation limited to the affected files and symbols.
+
+### Replanning
+
+- Do not recreate the Codex Implementation Brief at the same level of detail.
+- Small implementation steps may be organized as needed.
+- Fill in only the missing parts of an incomplete Brief.
+- Do not independently redesign the system when a major architectural change is required; document the reason and remaining decision.
 <!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->
 
 <!-- AI_SKILLS_WPF_CURSOR_RULES_START -->
@@ -74,41 +91,55 @@ Detailed WPF implementation rules are maintained in `.cursor/rules/wpf-developme
 <!-- AI_SKILLS_MCP_SERENA_START -->
 ## MCP: Serena
 
-Actively use Serena for semantic navigation, symbol-level edits, safe rename/reference updates, and local structure checks (including when an Implementation Brief disagrees with the current structure). Prefer CodeGraph for call/impact graphs when indexed; use Serena alongside or when the graph is unavailable.
+Actively use Serena for semantic navigation, symbol-level edits, safe rename/reference updates, and local structure checks, including when an Implementation Brief disagrees with the current structure. Prefer CodeGraph for call/impact graphs when indexed; use Serena alongside CodeGraph or when the graph is unavailable.
 
 ### Project lifecycle
 
-- If the repository has no `.serena` directory (or no `.serena/project.yml`), initialize before relying on Serena: run `serena project index` from the project root (creates the project if needed; `serena project create --index` is also acceptable).
-- At the start of work on a repository, activate the Serena project (MCP `activate_project`, or an explicit activate instruction) unless the MCP server was already started with `--project` / `--project-from-cwd` for that root.
+- If the repository has no `.serena` directory (or no `.serena/project.yml`), initialize before relying on Serena by running `serena project index` from the project root. `serena project create --index` is also acceptable.
+- At the start of work on a repository, activate the Serena project through `activate_project` or an explicit activation instruction unless the MCP server was already started with `--project` or `--project-from-cwd` for that root.
 
-Do not use Serena for third-party library documentation (Context7) or large log/output analysis (Context Mode).
+### Session initialization
+
+- In normal mode, when starting source investigation or implementation in a new chat, call `get_current_config` once when Serena is available.
+- If `ACTIVE PROJECT` is `None`, activate the current workspace root with `activate_project`.
+- In Codex Delegation Mode, do not call `get_current_config` or `activate_project` mechanically; do so only when additional Serena investigation is required.
+- Before using Serena in Delegation Mode, check `get_current_config` and activate the current repository if `ACTIVE PROJECT` is `None`.
+- In normal mode, begin class, method, property, or reference investigation with `find_symbol`, `get_symbols_overview`, or `find_referencing_symbols` when available.
+
+### Serena memory
+
+- Read only relevant Serena memories and treat the current source and configuration as authoritative.
+- Persist only confirmed, long-lived information such as architecture, major directories, naming conventions, and build/test commands.
+- Do not persist temporary status, unconfirmed assumptions, secrets, credentials, or personal information.
+
+Do not use Serena for third-party library documentation; use Context7. Do not use it for large log or output analysis; use Context Mode.
 <!-- AI_SKILLS_MCP_SERENA_END -->
 
 <!-- AI_SKILLS_MCP_CONTEXT_MODE_START -->
 ## MCP: Context Mode
 
-Actively use Context Mode (`ctx_execute`, `ctx_batch_execute`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`, and related tools) as the default path for multi-file analysis, log/dump inspection, and any tool output that would flood the context window. Prefer writing analysis in a sandbox and returning a summary over bulk Read/Grep dumps.
+Actively use Context Mode MCP (`ctx_execute`, `ctx_batch_execute`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`, and related tools) for multi-file analysis, log or dump inspection, and tool output that would flood the context window. Prefer writing analysis in a sandbox and returning a summary over bulk reads or greps.
 
-Do not force Context Mode for a small single-file read or a trivial one-shot grep.
+Do not force Context Mode for a small single-file read or a trivial one-shot search.
 <!-- AI_SKILLS_MCP_CONTEXT_MODE_END -->
 
 <!-- AI_SKILLS_MCP_CONTEXT7_START -->
 ## MCP: Context7
 
-Use Context7 when coding against external libraries or frameworks and you need current, version-specific documentation (`resolve-library-id`, `query-docs`).
+Use Context7 when coding against external libraries or frameworks and current, version-specific documentation is needed (`resolve-library-id`, `query-docs`).
 
-Requires `CONTEXT7_API_KEY` in the user environment. Do not use Context7 to explore this repository's own code (use CodeGraph / Serena / Context Mode instead).
+`CONTEXT7_API_KEY` must be available in the user environment. Do not use Context7 to explore this repository's own source; use CodeGraph, Serena, or Context Mode instead.
 <!-- AI_SKILLS_MCP_CONTEXT7_END -->
 
 <!-- AI_SKILLS_MCP_CODEGRAPH_START -->
 ## MCP: CodeGraph
 
-Actively use CodeGraph for callers/callees, impact analysis, and symbol exploration via the local code graph. Prefer it before broad multi-file greps when the project is available to index.
+Actively use CodeGraph for callers/callees, impact analysis, symbol exploration, and repository-wide dependency analysis through the local code graph. Prefer it before broad multi-file searches when the project is indexed.
 
 ### Project lifecycle
 
 - If the repository has no `.codegraph` directory, run `codegraph init` before relying on CodeGraph tools.
-- After finishing substantive code work on the repository, run `codegraph sync` so the graph reflects the latest edits.
+- After substantive code work, run `codegraph sync` so the graph reflects the latest edits.
 
-If init/sync fails, fall back to Serena or scoped local search. Do not use CodeGraph for third-party docs (Context7).
+If initialization or synchronization fails, fall back to Serena or scoped local search. Do not use CodeGraph for third-party documentation; use Context7.
 <!-- AI_SKILLS_MCP_CODEGRAPH_END -->
