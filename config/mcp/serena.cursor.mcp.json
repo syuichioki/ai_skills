@@ -9,7 +9,8 @@
         "start-mcp-server",
         "--context",
         "ide-assistant"
-      ]
+      ],
+      "timeout": 90
     }
   }
 }

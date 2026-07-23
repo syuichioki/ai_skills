@@ -91,55 +91,42 @@ Detailed WPF implementation rules are maintained in `.cursor/rules/wpf-developme
 <!-- AI_SKILLS_MCP_SERENA_START -->
 ## MCP: Serena
 
-Actively use Serena for semantic navigation, symbol-level edits, safe rename/reference updates, and local structure checks, including when an Implementation Brief disagrees with the current structure. Prefer CodeGraph for call/impact graphs when indexed; use Serena alongside CodeGraph or when the graph is unavailable.
+Use Serena when semantic navigation, symbol definitions or references, safe renames, or bounded symbol-level edits are needed, including when an Implementation Brief disagrees with the current structure.
 
-### Project lifecycle
-
-- If the repository has no `.serena` directory (or no `.serena/project.yml`), initialize before relying on Serena by running `serena project index` from the project root. `serena project create --index` is also acceptable.
-- At the start of work on a repository, activate the Serena project through `activate_project` or an explicit activation instruction unless the MCP server was already started with `--project` or `--project-from-cwd` for that root.
-
-### Session initialization
-
-- In normal mode, when starting source investigation or implementation in a new chat, call `get_current_config` once when Serena is available.
-- If `ACTIVE PROJECT` is `None`, activate the current workspace root with `activate_project`.
-- In Codex Delegation Mode, do not call `get_current_config` or `activate_project` mechanically; do so only when additional Serena investigation is required.
-- Before using Serena in Delegation Mode, check `get_current_config` and activate the current repository if `ACTIVE PROJECT` is `None`.
-- In normal mode, begin class, method, property, or reference investigation with `find_symbol`, `get_symbols_overview`, or `find_referencing_symbols` when available.
-
-### Serena memory
-
-- Read only relevant Serena memories and treat the current source and configuration as authoritative.
-- Persist only confirmed, long-lived information such as architecture, major directories, naming conventions, and build/test commands.
-- Do not persist temporary status, unconfirmed assumptions, secrets, credentials, or personal information.
-
-Do not use Serena for third-party library documentation; use Context7. Do not use it for large log or output analysis; use Context Mode.
+- Prefer CodeGraph for repository-wide callers, callees, dependency relationships, and impact analysis when it is indexed.
+- Use Serena alongside CodeGraph when symbol-level context or safe reference updates are needed.
+- If Serena is unavailable or fails, use scoped local navigation and preserve the current source as authoritative.
+- Use Context7 for third-party library documentation and Context Mode for large logs or outputs.
 <!-- AI_SKILLS_MCP_SERENA_END -->
 
 <!-- AI_SKILLS_MCP_CONTEXT_MODE_START -->
 ## MCP: Context Mode
 
-Actively use Context Mode MCP (`ctx_execute`, `ctx_batch_execute`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`, and related tools) for multi-file analysis, log or dump inspection, and tool output that would flood the context window. Prefer writing analysis in a sandbox and returning a summary over bulk reads or greps.
+Use Context Mode when multi-file analysis, large logs or dumps, fetched content, or tool output would otherwise flood the context window.
 
-Do not force Context Mode for a small single-file read or a trivial one-shot search.
+- Prefer it for bounded batch analysis and summarized derivation from large inputs.
+- Use direct file reads or scoped searches for small, predictable inputs.
+- If Context Mode is unavailable, use a scoped local fallback and avoid returning unnecessary bulk output.
+- Do not use it as a substitute for CodeGraph, Serena, or Context7 when those tools own the task.
 <!-- AI_SKILLS_MCP_CONTEXT_MODE_END -->
 
 <!-- AI_SKILLS_MCP_CONTEXT7_START -->
 ## MCP: Context7
 
-Use Context7 when coding against external libraries or frameworks and current, version-specific documentation is needed (`resolve-library-id`, `query-docs`).
+Use Context7 when current, version-specific documentation for an external library, framework, SDK, or API is needed.
 
-`CONTEXT7_API_KEY` must be available in the user environment. Do not use Context7 to explore this repository's own source; use CodeGraph, Serena, or Context Mode instead.
+- Do not use it to explore this repository's own source; use CodeGraph or Serena instead.
+- Do not use it for large local logs or dumps; use Context Mode instead.
+- If Context7 is unavailable, use an authoritative official source only when required and preserve version uncertainty explicitly.
 <!-- AI_SKILLS_MCP_CONTEXT7_END -->
 
 <!-- AI_SKILLS_MCP_CODEGRAPH_START -->
 ## MCP: CodeGraph
 
-Actively use CodeGraph for callers/callees, impact analysis, symbol exploration, and repository-wide dependency analysis through the local code graph. Prefer it before broad multi-file searches when the project is indexed.
+Use CodeGraph first when repository-wide structure, dependency relationships, callers, callees, symbol paths, or impact analysis need to be understood and the project is indexed.
 
-### Project lifecycle
-
-- If the repository has no `.codegraph` directory, run `codegraph init` before relying on CodeGraph tools.
-- After substantive code work, run `codegraph sync` so the graph reflects the latest edits.
-
-If initialization or synchronization fails, fall back to Serena or scoped local search. Do not use CodeGraph for third-party documentation; use Context7.
+- Prefer it before broad multi-file searches for repository structure and call-flow questions.
+- Use Serena alongside it when symbol-level navigation or safe reference updates are needed.
+- If CodeGraph is unavailable, stale, or fails, fall back to Serena or scoped local search.
+- Do not use it for third-party documentation; use Context7 instead.
 <!-- AI_SKILLS_MCP_CODEGRAPH_END -->

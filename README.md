@@ -32,7 +32,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1'
 ```
 
-自動化や確認画面を使わない場合は、カタログのSkill IDを指定します。
+自動化や確認画面を使わない場合は、カタログのPackage IDを`-SkillId`で指定します。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
@@ -49,20 +49,22 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で、MCP JSON/TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
 
-利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、および MCP 4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したSkillの依存項目として自動処理されます。
+利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
 
 ## MCP 開発ツール（素の Windows 向け）
 
-| Skill ID | 内容 | 自動導入する前提 |
+| Package ID | 内容 | 自動導入する前提 |
 |---|---|---|
-| `mcp.serena` | Serena MCP + AGENTS/skills | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
-| `mcp.context-mode` | Context Mode MCP + hooks + rule | Node.js LTS（winget）、`npm i -g context-mode` |
-| `mcp.context7` | Context7 MCP + rule | Node.js LTS（`npx`） |
-| `mcp.codegraph` | CodeGraph MCP（公式 `codegraph install` 優先、失敗時テンプレ） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
+| `mcp.serena` | Serena MCP統合（接続設定 + AGENTS方針 + 操作Skill） | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
+| `mcp.context-mode` | Context Mode MCP統合（接続設定 + hooks + AGENTS方針 + 操作Skill） | Node.js LTS（winget）、`npm i -g context-mode` |
+| `mcp.context7` | Context7 MCP統合（接続設定 + AGENTS方針 + 操作Skill） | Node.js LTS（`npx`） |
+| `mcp.codegraph` | CodeGraph MCP統合（接続設定 + AGENTS方針 + 操作Skill、公式 `codegraph install` 優先） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
 
 ### MCPの利用方針
 
 MCPは単一の検索順位ではなく、タスクの種類に応じて利用します。利用可能な場合は積極的に使い、未導入または失敗時はスコープを絞ったローカル手段へフォールバックします。
+
+MCP統合は、接続設定、利用判断、操作手順を分離して管理します。Codexの接続設定は`%USERPROFILE%\.codex\config.toml`、Cursorの接続設定は`%USERPROFILE%\.cursor\mcp.json`へマージされます。利用判断は各`AGENTS.md`の管理ブロック、具体的な初期化・呼び出し手順は各MCPの`skills/<mcp>/SKILL.md`で管理します。
 
 - リポジトリ構造・依存関係・影響範囲: CodeGraph
 - シンボル定義・参照・安全なリネーム: Serena
@@ -91,8 +93,7 @@ Codex で Context Mode の hook ルーティングを有効にする場合、`%U
 
 1. Codex / Cursor を再起動する
 2. Cursor: Settings → MCP で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認
-3. Context Mode: エージェントで `ctx stats`
-4. CodeGraph: 各リポジトリで一度 `codegraph init` のあと `codegraph status`
+3. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
 
 ## 委譲と進捗表示
 

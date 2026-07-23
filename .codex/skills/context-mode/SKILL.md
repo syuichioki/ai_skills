@@ -3,17 +3,26 @@ name: context-mode
 description: Actively use Context Mode MCP (ctx_execute, ctx_batch_execute, ctx_search) for multi-file analysis and large outputs. Do not force it for small single-file reads.
 ---
 
-# Context Mode
+# Context Mode operation guide
 
-Actively use Context Mode as the default path for multi-file analysis, log/dump inspection, and any tool output that would flood the context window. Prefer sandbox analysis (`ctx_execute`, `ctx_batch_execute`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`) and return a summary instead of bulk Read/Grep dumps.
+## Choose the execution surface
 
-## Use when
+- Use `ctx_execute` when code should derive a compact answer from large or unpredictable command output.
+- Use `ctx_batch_execute` for three or more related I/O-bound commands, with `concurrency` only when commands do not share mutable state.
+- Use `ctx_execute_file` when a single large file must be analyzed without returning its full contents.
+- Use `ctx_index` when durable, searchable context is needed from a file, directory, or document.
+- Use `ctx_search` to retrieve relevant sections from indexed content; batch related queries in one call.
+- Use `ctx_fetch_and_index` for multiple web documents that should be cached and searched later.
 
-- Tool output, logs, or fetched content would flood the context window
-- Batch analysis across many files should run in a sandbox
-- Follow-up retrieval from indexed session data is needed (`ctx_search`)
+## Execution rules
 
-## Do not use when
+- Print only the derived answer or compact evidence; keep raw large inputs inside the sandbox.
+- Keep CPU-bound, stateful, build, test, lint, and port-binding commands at concurrency 1.
+- Use direct shell commands for navigation, file mutation, and small predictable reads.
+- Use `background: true` only for a process that must remain alive after the command timeout.
+- Do not force Context Mode for a small single-file read or trivial search.
 
-- A small single-file read or trivial one-shot grep is enough
-- You need library documentation (Context7) or repository symbol graphs (CodeGraph/Serena) without large payloads
+## Boundaries
+
+- Use CodeGraph or Serena for repository symbols and relationships.
+- Use Context7 for external library documentation.

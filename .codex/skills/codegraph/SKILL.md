@@ -3,22 +3,24 @@ name: codegraph
 description: Use CodeGraph MCP for callers/callees, impact analysis, and symbol exploration. Run codegraph init when .codegraph is missing; run codegraph sync after substantive edits. Prefer before broad multi-file greps.
 ---
 
-# CodeGraph
+# CodeGraph operation guide
 
-Actively use CodeGraph for callers/callees, impact analysis, and symbol exploration via the local code graph. Prefer it before broad multi-file greps.
+## Initialize and synchronize
 
-## Project lifecycle
+1. From the repository root, check for `.codegraph`.
+2. If it is missing, run `codegraph init` before relying on the graph.
+3. After substantive code edits, run `codegraph sync`.
+4. If initialization or synchronization fails, use Serena or scoped local search.
 
-1. If the repo has no `.codegraph` directory, run `codegraph init` before relying on CodeGraph tools.
-2. After finishing substantive code work, run `codegraph sync` so the graph matches the latest edits.
+## Explore
 
-## Use when
+- Use `codegraph_explore` for callers, callees, impact analysis, symbol paths, and repository structure.
+- Query the relevant symbols or files together when reconstructing a flow.
+- Treat returned source as current unless the tool reports pending index synchronization.
+- When files are pending synchronization, read those files directly before editing.
+- Use compiler and test results as authoritative if they conflict with the graph.
 
-- Finding callers, callees, or impact of a change
-- Exploring symbols via the local knowledge graph
-- Preparing safe renames with relationship context
+## Boundaries
 
-## Do not use when
-
-- Init/sync fails (fall back to Serena or scoped local search)
-- You only need third-party docs (Context7)
+- Do not use CodeGraph for third-party library documentation; use Context7.
+- Do not use it as a substitute for large-output processing; use Context Mode.

@@ -3,23 +3,25 @@ name: serena
 description: Use Serena MCP for semantic code navigation, safe renames, and symbol-level edits. Initialize with serena project index when .serena is missing; activate the project at work start. Do not use for library docs (Context7) or huge log analysis (Context Mode).
 ---
 
-# Serena
+# Serena operation guide
 
-Actively use Serena for semantic navigation, symbol-level edits, safe rename/reference updates, and local structure checks.
+## Initialize and activate
 
-## Project lifecycle
+1. From the repository root, check for `.serena/project.yml`.
+2. If it is missing, run `serena project index` (or `serena project create --index`).
+3. When Serena is available, call `get_current_config` once for a new session.
+4. If the active project is `None`, call `activate_project` with the current workspace root.
+5. In delegated mode, perform these checks only when additional Serena investigation is required.
 
-1. If the repo has no `.serena` (or no `.serena/project.yml`), run `serena project index` from the project root before relying on Serena (`serena project create --index` is also fine).
-2. At the start of work, activate the Serena project (`activate_project` or an explicit activate instruction) unless MCP was already started with `--project` / `--project-from-cwd` for that root.
+## Navigate symbols
 
-## Use when
+- Start class, method, property, or reference investigation with `find_symbol`, `get_symbols_overview`, or `find_referencing_symbols`.
+- Use Serena symbol operations for definitions, references, bounded safe renames, and symbol-level edits.
+- Read only relevant Serena memories; treat current source and configuration as authoritative.
+- Persist only confirmed, long-lived architecture, directory, naming, and build/test information.
+- Never persist temporary status, unconfirmed assumptions, secrets, credentials, or personal information.
 
-- Semantic navigation or symbol-level edits are required
-- Safe rename / reference updates across a bounded set of files
-- Brief and current structure disagree, or CodeGraph is unavailable
+## Fallback
 
-## Do not use when
-
-- You only need current external library documentation (use Context7)
-- You are processing large tool outputs or logs (use Context Mode)
-- Call/impact graphs are available in CodeGraph (prefer CodeGraph for that, Serena alongside as needed)
+- If Serena is unavailable, activation fails, or the project is not indexed, stop relying on Serena for that operation and use scoped local navigation.
+- Use Context7 for external library documentation and Context Mode for large logs or outputs.

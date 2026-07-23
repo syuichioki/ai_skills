@@ -1,10 +1,11 @@
 ---
-description: Route large tool outputs and batch analysis through Context Mode (ctx_execute, ctx_batch_execute, ctx_search) instead of dumping raw logs or mass file reads into context.
+description: Keep Context Mode routing and operation details in AGENTS.md and the Context Mode skill.
 alwaysApply: false
 ---
 
-# Context Mode
+# Context Mode compatibility rule
 
-When analyzing large outputs, many files, logs, or fetch results, prefer Context Mode MCP tools (`ctx_execute`, `ctx_batch_execute`, `ctx_execute_file`, `ctx_search`, `ctx_index`, `ctx_fetch_and_index`) over reading entire payloads into the conversation.
+This rule intentionally contains no independent routing policy or operation steps.
 
-Do not use Context Mode for small single-file reads or simple greps that fit easily in context.
+- Use `.cursor/AGENTS.md` for the decision to use Context Mode.
+- Use `.cursor/skills/context-mode/SKILL.md` for the operation procedures.

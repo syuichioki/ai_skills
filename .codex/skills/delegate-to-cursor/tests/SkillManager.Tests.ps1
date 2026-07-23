@@ -1,6 +1,18 @@
 ﻿$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 . (Join-Path $repositoryRoot 'scripts\Private\SkillManager.ps1')
 
+function Get-McpGuidanceBlock {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$McpName
+    )
+
+    $content = Get-Content -Raw -LiteralPath $Path
+    $start = "<!-- AI_SKILLS_MCP_${McpName}_START -->"
+    $end = "<!-- AI_SKILLS_MCP_${McpName}_END -->"
+    return Get-ManagedBlockText -Content $content -StartMarker $start -EndMarker $end
+}
+
 Describe 'Skill catalog and state inspection' {
     BeforeAll {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
@@ -237,7 +249,57 @@ command = `"keep-me`"
         Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\serena\SKILL.md') | Should Be $true
         $cursorMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.cursor\mcp.json') | ConvertFrom-Json
         $cursorMcp.mcpServers.serena.command | Should Be 'uvx'
+        $cursorMcp.mcpServers.serena.timeout | Should Be 90
         (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'mcp_servers\.serena'
+        (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'startup_timeout_sec\s*=\s*90'
+    }
+
+    It '4つのMCP接続設定をJSON/TOMLへ個別に挿入・削除できる' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        foreach ($mcpName in @('serena', 'context-mode', 'context7', 'codegraph')) {
+            $jsonComponent = $catalog.ComponentById["component.cursor.$mcpName-mcp"]
+            $jsonRoot = Join-Path $TestDrive "mcp-json-$($mcpName.Replace('-', '_'))"
+            $jsonPath = Join-Path $jsonRoot $jsonComponent.Destination
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $jsonPath) | Out-Null
+            Set-Content -LiteralPath $jsonPath -Value (@{ mcpServers = @{ other = @{ command = 'keep-me' } } } | ConvertTo-Json -Depth 6)
+
+            $jsonBefore = Get-SkillComponentState -Component $jsonComponent -RepositoryRoot $repositoryRoot -DestinationRoot $jsonRoot
+            Install-JsonMergeComponent -Component $jsonComponent -Result $jsonBefore -RepositoryRoot $repositoryRoot
+            $jsonAfter = Get-SkillComponentState -Component $jsonComponent -RepositoryRoot $repositoryRoot -DestinationRoot $jsonRoot
+            $jsonAfter.State | Should Be 'Installed'
+            $json = Get-Content -Raw -LiteralPath $jsonPath | ConvertFrom-Json
+            ($json.mcpServers.PSObject.Properties.Name -contains $mcpName) | Should Be $true
+            $json.mcpServers.other.command | Should Be 'keep-me'
+            Remove-JsonMergeComponent -Component $jsonComponent -Result $jsonAfter
+            $jsonRemoved = Get-Content -Raw -LiteralPath $jsonPath | ConvertFrom-Json
+            ($jsonRemoved.mcpServers.PSObject.Properties.Name -contains $mcpName) | Should Be $false
+            $jsonRemoved.mcpServers.other.command | Should Be 'keep-me'
+
+            $tomlComponent = $catalog.ComponentById["component.codex.$mcpName-mcp"]
+            $tomlRoot = Join-Path $TestDrive "mcp-toml-$($mcpName.Replace('-', '_'))"
+            $tomlPath = Join-Path $tomlRoot $tomlComponent.Destination
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+            Set-Content -LiteralPath $tomlPath -Value @"
+oss_provider = "keep"
+
+[mcp_servers.other]
+command = "keep-me"
+"@
+
+            $tomlBefore = Get-SkillComponentState -Component $tomlComponent -RepositoryRoot $repositoryRoot -DestinationRoot $tomlRoot
+            Install-TomlTableMergeComponent -Component $tomlComponent -Result $tomlBefore -RepositoryRoot $repositoryRoot
+            $tomlAfter = Get-SkillComponentState -Component $tomlComponent -RepositoryRoot $repositoryRoot -DestinationRoot $tomlRoot
+            $tomlAfter.State | Should Be 'Installed'
+            $toml = Get-Content -Raw -LiteralPath $tomlPath
+            $toml | Should Match "mcp_servers\.$([regex]::Escape($mcpName))"
+            $toml | Should Match 'mcp_servers\.other'
+            $toml | Should Match 'oss_provider'
+            Remove-TomlTableMergeComponent -Component $tomlComponent -Result $tomlAfter
+            $tomlRemoved = Get-Content -Raw -LiteralPath $tomlPath
+            $tomlRemoved | Should Not Match "mcp_servers\.$([regex]::Escape($mcpName))"
+            $tomlRemoved | Should Match 'mcp_servers\.other'
+            $tomlRemoved | Should Match 'oss_provider'
+        }
     }
 
     It 'HooksByCommandのJsonMergeでmanaged hookだけを追加し、既存hookは保持できる' {
@@ -275,6 +337,63 @@ command = `"keep-me`"
         $after.State | Should Be 'Installed'
         $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
         (@($json.hooks.PreToolUse[0].hooks | ForEach-Object { $_.command }) -contains 'context-mode hook codex pretooluse') | Should Be $true
+    }
+}
+
+Describe 'MCP responsibility separation' {
+    It 'AGENTS blocks contain routing policy but no operation commands' {
+        $forbiddenByMcp = @{
+            SERENA = @('serena project index', 'activate_project', 'get_current_config', 'find_symbol')
+            CONTEXT_MODE = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
+            CONTEXT7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
+            CODEGRAPH = @('codegraph init', 'codegraph sync', 'codegraph_explore')
+        }
+
+        foreach ($agentsPath in @(
+            (Join-Path $repositoryRoot '.codex\AGENTS.md'),
+            (Join-Path $repositoryRoot '.cursor\AGENTS.md')
+        )) {
+            foreach ($mcpName in $forbiddenByMcp.Keys) {
+                $block = Get-McpGuidanceBlock -Path $agentsPath -McpName $mcpName
+                $block | Should Not BeNullOrEmpty
+                foreach ($token in $forbiddenByMcp[$mcpName]) {
+                    $block | Should Not Match ([regex]::Escape($token))
+                }
+            }
+        }
+    }
+
+    It 'Codex and Cursor skills contain the operation procedures' {
+        $requiredByMcp = @{
+            serena = @('serena project index', 'get_current_config', 'activate_project', 'find_symbol')
+            'context-mode' = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
+            context7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
+            codegraph = @('codegraph init', 'codegraph sync', 'codegraph_explore')
+        }
+
+        foreach ($mcpName in $requiredByMcp.Keys) {
+            $codexPath = Join-Path $repositoryRoot ".codex\skills\$mcpName\SKILL.md"
+            $cursorPath = Join-Path $repositoryRoot ".cursor\skills\$mcpName\SKILL.md"
+            $codexSkill = Get-Content -Raw -LiteralPath $codexPath
+            $cursorSkill = Get-Content -Raw -LiteralPath $cursorPath
+
+            $cursorSkill | Should Be $codexSkill
+            foreach ($token in $requiredByMcp[$mcpName]) {
+                $codexSkill | Should Match ([regex]::Escape($token))
+            }
+        }
+    }
+
+    It 'Cursor MCP compatibility rules only point to AGENTS and skills' {
+        $contextModeRule = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot '.cursor\rules\context-mode.mdc')
+        $context7Rule = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot '.cursor\rules\context7.mdc')
+
+        $contextModeRule | Should Match '\.cursor/AGENTS\.md'
+        $contextModeRule | Should Match '\.cursor/skills/context-mode/SKILL\.md'
+        $contextModeRule | Should Not Match 'ctx_execute|ctx_batch_execute|ctx_search'
+        $context7Rule | Should Match '\.cursor/AGENTS\.md'
+        $context7Rule | Should Match '\.cursor/skills/context7/SKILL\.md'
+        $context7Rule | Should Not Match 'CONTEXT7_API_KEY|resolve-library-id|query-docs'
     }
 }
 
