@@ -9,46 +9,11 @@ if (-not (Get-Command Ensure-SkillPrerequisites -ErrorAction SilentlyContinue)) 
 if (-not (Get-Command Get-JsonMergeState -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'SkillConfigMerge.ps1')
 }
-
-function Get-SkillCatalogModel {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$RepositoryRoot
-    )
-
-    $catalogPath = Join-Path $RepositoryRoot 'scripts\SkillCatalog.psd1'
-    if (-not (Test-Path -LiteralPath $catalogPath -PathType Leaf)) {
-        throw "Skill catalog was not found: $catalogPath"
-    }
-
-    $raw = Import-PowerShellDataFile -LiteralPath $catalogPath
-    $packages = @($raw.Packages)
-    $components = @($raw.Components)
-    $packageById = @{}
-    $componentById = @{}
-    foreach ($package in $packages) {
-        if ($packageById.ContainsKey($package.Id)) { throw "Duplicate package id: $($package.Id)" }
-        $packageById[$package.Id] = $package
-    }
-    foreach ($component in $components) {
-        if ($componentById.ContainsKey($component.Id)) { throw "Duplicate component id: $($component.Id)" }
-        $componentById[$component.Id] = $component
-    }
-    foreach ($package in $packages) {
-        foreach ($componentId in @($package.Components)) {
-            if (-not $componentById.ContainsKey($componentId)) {
-                throw "Package '$($package.Id)' references unknown component '$componentId'."
-            }
-        }
-    }
-
-    return [pscustomobject]@{
-        Version = $raw.Version
-        Packages = $packages
-        Components = $components
-        PackageById = $packageById
-        ComponentById = $componentById
-    }
+if (-not (Get-Command Get-SkillCatalogModel -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'SkillCatalogLoader.ps1')
+}
+if (-not (Get-Command New-SkillConsoleRenderer -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'ConsoleRenderer.ps1')
 }
 
 function Get-Sha256ForBytes {
@@ -290,6 +255,7 @@ function Remove-GuidanceComponent {
 function Test-ComponentIsShared {
     param([Parameter(Mandatory)][string]$ComponentId, [Parameter(Mandatory)][string[]]$SelectedPackageIds, [Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot)
     foreach ($package in @($Catalog.Packages | Where-Object { $SelectedPackageIds -notcontains $_.Id -and $_.Components -contains $ComponentId })) {
+        $package = Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $package.Id
         $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot
         if ($state.State -ne 'NotInstalled') { return $true }
     }
@@ -411,7 +377,7 @@ function Invoke-SkillManagerOperation {
         [switch]$NoBackup,
         [switch]$SkipBootstrap
     )
-    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot
+    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -PackageIds $PackageIds
     $destinationRoot = [IO.Path]::GetFullPath($DestinationRoot)
 
     if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
@@ -559,58 +525,62 @@ function Get-SkillPackageRows {
 
 function Invoke-SkillManagerInteractive {
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [switch]$Force, [switch]$NoBackup, [switch]$SkipBootstrap)
-    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot
+    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -LoadAllComponents
     $selected = [Collections.Generic.HashSet[string]]::new()
     $cursor = 0
     $action = $null
-    while ($true) {
-        Clear-Host
-        $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -SelectedIds @($selected))
-        Write-Host 'Skill Manager  (Up/Down move, Space select, I install, R reinstall, U uninstall, Enter execute, Q quit)' -ForegroundColor Cyan
-        if ($action) { Write-Host "Pending action: $action (press Enter to execute)" -ForegroundColor Yellow }
-        Write-Host ''
-        for ($index = 0; $index -lt $rows.Count; $index++) {
-            $row = $rows[$index]
-            $mark = if ($row.Selected) { 'x' } else { ' ' }
-            $prefix = if ($index -eq $cursor) { '>' } else { ' ' }
-            Write-Host ("{0} [{1}] {2,-34} {3,-12} ({4})" -f $prefix, $mark, $row.Package.DisplayName, $row.State, $row.Package.Tool)
-        }
-        $key = [Console]::ReadKey($true)
-        switch ($key.Key) {
-            'UpArrow' { $cursor = [Math]::Max(0, $cursor - 1) }
-            'DownArrow' { $cursor = [Math]::Min($rows.Count - 1, $cursor + 1) }
-            'Spacebar' { if ($selected.Contains($rows[$cursor].Package.Id)) { [void]$selected.Remove($rows[$cursor].Package.Id) } else { [void]$selected.Add($rows[$cursor].Package.Id) } }
-            'I' { $action = 'Install' }
-            'R' { $action = 'Reinstall' }
-            'U' { $action = 'Uninstall' }
-            'Enter' { if ($selected.Count -eq 0) { [void]$selected.Add($rows[$cursor].Package.Id) }; $action = if ($action) { $action } else { 'Install' } }
-            'Q' { return }
-        }
-        if ($key.Key -eq 'Enter' -and $null -ne $action) {
-            Clear-Host
-            $ids = @($selected)
-            Write-Host "Action: $action" -ForegroundColor Cyan
-            Write-Host ('Packages: ' + ($ids -join ', '))
-            Write-Host 'Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $ids -Catalog $catalog | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', ')
-            if ($action -eq 'Install' -or $action -eq 'Reinstall') {
-                $selectedPrereqs = @(Get-SelectedPackagePrerequisites -PackageIds $ids -Catalog $catalog)
-                if ($selectedPrereqs.Count -gt 0) {
-                    $prereqPlan = @(Get-PrerequisiteInstallPlan -Prerequisites $selectedPrereqs)
-                    if ($prereqPlan.Count -gt 0) {
-                        Write-Host 'Missing prerequisites (will install unless -SkipBootstrap):' -ForegroundColor Yellow
-                        foreach ($item in $prereqPlan) {
-                            Write-Host ("  {0}: {1}" -f $item.DisplayName, $item.Method) -ForegroundColor Yellow
+    $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -SelectedIds @($selected))
+    $renderer = New-SkillConsoleRenderer
+    try {
+        Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -ClearScreen
+        while ($true) {
+            $key = [Console]::ReadKey($true)
+            switch ($key.Key) {
+                'UpArrow' { $cursor = [Math]::Max(0, $cursor - 1) }
+                'DownArrow' { $cursor = [Math]::Min($rows.Count - 1, $cursor + 1) }
+                'Spacebar' { if ($selected.Contains($rows[$cursor].Package.Id)) { [void]$selected.Remove($rows[$cursor].Package.Id) } else { [void]$selected.Add($rows[$cursor].Package.Id) } }
+                'I' { $action = 'Install' }
+                'R' { $action = 'Reinstall' }
+                'U' { $action = 'Uninstall' }
+                'Enter' { if ($selected.Count -eq 0) { [void]$selected.Add($rows[$cursor].Package.Id) }; $action = if ($action) { $action } else { 'Install' } }
+                'Q' { return }
+            }
+
+            if ($key.Key -eq 'Enter' -and $null -ne $action) {
+                Stop-SkillConsoleRenderer -Renderer $renderer -Clear
+                $ids = @($selected)
+                Write-Host "Action: $action" -ForegroundColor Cyan
+                Write-Host ('Packages: ' + ($ids -join ', '))
+                Write-Host 'Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $ids -Catalog $catalog | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', ')
+                if ($action -eq 'Install' -or $action -eq 'Reinstall') {
+                    $selectedPrereqs = @(Get-SelectedPackagePrerequisites -PackageIds $ids -Catalog $catalog)
+                    if ($selectedPrereqs.Count -gt 0) {
+                        $prereqPlan = @(Get-PrerequisiteInstallPlan -Prerequisites $selectedPrereqs)
+                        if ($prereqPlan.Count -gt 0) {
+                            Write-Host 'Missing prerequisites (will install unless -SkipBootstrap):' -ForegroundColor Yellow
+                            foreach ($item in $prereqPlan) {
+                                Write-Host ("  {0}: {1}" -f $item.DisplayName, $item.Method) -ForegroundColor Yellow
+                            }
                         }
                     }
                 }
+                $confirmation = Read-Host 'Execute? [y/N]'
+                if ($confirmation -match '^(y|yes)$') {
+                    Invoke-SkillManagerOperation -Action $action -PackageIds $ids -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+                }
+                else { Write-Host 'Canceled.' }
+                [void](Read-Host 'Press Enter to continue')
+                $action = $null
+                $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -SelectedIds @($selected))
+                $renderer = New-SkillConsoleRenderer
+                Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -ClearScreen
+                continue
             }
-            $confirmation = Read-Host 'Execute? [y/N]'
-            if ($confirmation -match '^(y|yes)$') {
-                Invoke-SkillManagerOperation -Action $action -PackageIds $ids -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
-            }
-            else { Write-Host 'Canceled.' }
-            [void](Read-Host 'Press Enter to continue')
-            $action = $null
+
+            Update-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action
         }
+    }
+    finally {
+        Stop-SkillConsoleRenderer -Renderer $renderer
     }
 }
