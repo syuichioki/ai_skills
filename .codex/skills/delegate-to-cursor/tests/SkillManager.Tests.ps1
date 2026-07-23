@@ -171,6 +171,84 @@ Describe 'Individual Skill operations' {
     }
 }
 
+Describe 'Skill operation transaction rollback' {
+    It '途中失敗時に既存パスを復元し、新規パスを削除する' {
+        $destinationRoot = Join-Path $TestDrive 'transaction-rollback'
+        $existingAgentsPath = Join-Path $destinationRoot '.codex\AGENTS.md'
+        $newAgentsPath = Join-Path $destinationRoot '.cursor\AGENTS.md'
+        $originalContent = '# Personal rules' + [Environment]::NewLine
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $existingAgentsPath) | Out-Null
+        [IO.File]::WriteAllText($existingAgentsPath, $originalContent, [Text.UTF8Encoding]::new($false))
+
+        $script:transactionTestCallCount = 0
+        Mock -CommandName Install-SkillComponentContent -MockWith {
+            $script:transactionTestCallCount++
+            if ($script:transactionTestCallCount -eq 1) {
+                [IO.File]::WriteAllText($Result.Path, 'changed', [Text.UTF8Encoding]::new($false))
+                return
+            }
+            if ($script:transactionTestCallCount -eq 2) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Result.Path) | Out-Null
+                [IO.File]::WriteAllText($Result.Path, 'new content', [Text.UTF8Encoding]::new($false))
+                return
+            }
+            throw 'simulated component failure'
+        }
+
+        $threw = $false
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-app-design') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        }
+        catch {
+            $threw = $true
+        }
+
+        $threw | Should Be $true
+        [IO.File]::ReadAllText($existingAgentsPath) | Should Be $originalContent
+        (Test-Path -LiteralPath $newAgentsPath) | Should Be $false
+        (Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\backups\ai_skills')) | Should Be $true
+    }
+
+    It 'Json/Tomlマージの途中失敗をNoBackupでも復元する' {
+        $destinationRoot = Join-Path $TestDrive 'transaction-merge-rollback'
+        $jsonPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        $originalJson = (@{ mcpServers = @{ other = @{ command = 'keep-me' } } } | ConvertTo-Json -Depth 6) + [Environment]::NewLine
+        $originalToml = 'oss_provider = "keep"' + [Environment]::NewLine + [Environment]::NewLine + '[mcp_servers.other]' + [Environment]::NewLine + 'command = "keep-me"' + [Environment]::NewLine
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $jsonPath) | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        [IO.File]::WriteAllText($jsonPath, $originalJson, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($tomlPath, $originalToml, [Text.UTF8Encoding]::new($false))
+
+        Mock -CommandName Install-TomlTableMergeComponent -MockWith {
+            [IO.File]::WriteAllText($Result.Path, 'partially changed', [Text.UTF8Encoding]::new($false))
+            throw 'simulated TOML merge failure'
+        }
+
+        $threw = $false
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+        }
+        catch {
+            $threw = $true
+        }
+
+        $threw | Should Be $true
+        [IO.File]::ReadAllText($jsonPath) | Should Be $originalJson
+        [IO.File]::ReadAllText($tomlPath) | Should Be $originalToml
+        (Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\backups\ai_skills')) | Should Be $false
+        (Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\serena')) | Should Be $false
+    }
+
+    It 'WhatIfでは配布先とバックアップを変更しない' {
+        $destinationRoot = Join-Path $TestDrive 'transaction-whatif'
+
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-app-design') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -WhatIf
+
+        (Test-Path -LiteralPath $destinationRoot) | Should Be $false
+    }
+}
+
 Describe 'MCP JsonMerge and TomlTableMerge' {
     It 'JsonMergeは既存キーを保持しつつ管理キーだけupsertする' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot

@@ -186,6 +186,94 @@ function Backup-SkillPath {
     $Context[$Path] = $true
 }
 
+function New-SkillTransaction {
+    param([Parameter(Mandatory)][string]$DestinationRoot)
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-transaction-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    return [pscustomobject]@{
+        Root = $root
+        Entries = [System.Collections.Generic.List[object]]::new()
+        EntriesByPath = @{}
+        DestinationRoot = $DestinationRoot
+    }
+}
+
+function Save-SkillTransactionPath {
+    param([Parameter(Mandatory)]$Transaction, [Parameter(Mandatory)][string]$Path)
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    if ($Transaction.EntriesByPath.ContainsKey($fullPath)) { return }
+    $null = Get-PortableRelativePath -Root $Transaction.DestinationRoot -Path $fullPath
+
+    $entry = [pscustomobject]@{
+        Path = $fullPath
+        Exists = $false
+        Kind = $null
+        SnapshotPath = $null
+    }
+    if (Test-Path -LiteralPath $fullPath -PathType Leaf -ErrorAction Stop) {
+        $entry.Exists = $true
+        $entry.Kind = 'File'
+    }
+    elseif (Test-Path -LiteralPath $fullPath -PathType Container -ErrorAction Stop) {
+        $entry.Exists = $true
+        $entry.Kind = 'Directory'
+    }
+
+    if ($entry.Exists) {
+        $entry.SnapshotPath = Join-Path $Transaction.Root ([guid]::NewGuid().ToString('N'))
+        if ($entry.Kind -eq 'Directory') {
+            Copy-DirectoryContents -Source $entry.Path -Destination $entry.SnapshotPath
+        }
+        else {
+            Copy-Item -LiteralPath $entry.Path -Destination $entry.SnapshotPath -Force | Out-Null
+        }
+    }
+
+    [void]$Transaction.Entries.Add($entry)
+    $Transaction.EntriesByPath[$fullPath] = $entry
+}
+
+function Restore-SkillTransaction {
+    param([Parameter(Mandatory)]$Transaction)
+    $errors = [System.Collections.Generic.List[object]]::new()
+    for ($index = $Transaction.Entries.Count - 1; $index -ge 0; $index--) {
+        $entry = $Transaction.Entries[$index]
+        try {
+            if (Test-Path -LiteralPath $entry.Path) {
+                Remove-Item -LiteralPath $entry.Path -Force -Recurse
+            }
+            if ($entry.Exists) {
+                if ($entry.Kind -eq 'Directory') {
+                    Copy-DirectoryContents -Source $entry.SnapshotPath -Destination $entry.Path
+                }
+                else {
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $entry.Path) | Out-Null
+                    Copy-Item -LiteralPath $entry.SnapshotPath -Destination $entry.Path -Force | Out-Null
+                }
+            }
+        }
+        catch {
+            [void]$errors.Add([pscustomobject]@{
+                Path = $entry.Path
+                Message = $_.Exception.Message
+            })
+        }
+    }
+    return $errors.ToArray()
+}
+
+function Remove-SkillTransaction {
+    param([Parameter(Mandatory)]$Transaction)
+    try {
+        if (Test-Path -LiteralPath $Transaction.Root) {
+            Remove-Item -LiteralPath $Transaction.Root -Force -Recurse
+        }
+    }
+    catch {
+        Write-Warning "一時トランザクション領域を削除できませんでした: $($Transaction.Root) ($($_.Exception.Message))"
+    }
+}
+
 function Copy-DirectoryContents {
     param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination)
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
@@ -393,7 +481,6 @@ function Invoke-SkillManagerOperation {
     $backupRoot = Join-Path $destinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     $backupContext = @{}
     $processedComponentIds = @{}
-    $installerSucceededByPackage = @{}
 
     $modifiedEntries = @()
     foreach ($packageState in $packageStates) {
@@ -430,83 +517,111 @@ function Invoke-SkillManagerOperation {
         $Force = $true
     }
 
-    foreach ($packageState in $packageStates) {
-        Write-Host ("{0}: {1} [{2}]" -f $packageState.Package.DisplayName, $packageState.State, $Action)
-        $preferInstallerOk = $false
-        if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (Test-PackageHasPreferInstaller -Package $packageState.Package -InstallerName 'CodeGraph')) {
-            try {
-                $preferInstallerOk = [bool](Invoke-CodeGraphOfficialInstaller)
-                if ($preferInstallerOk) {
-                    Write-Host '  CodeGraph official installer succeeded; managed MCP merge components that declare SkipIfInstallerSucceeded will be skipped.'
+    # The official CodeGraph installer and prerequisite bootstrap can change external user state.
+    # This transaction only covers managed paths under the selected destination root.
+    $transaction = New-SkillTransaction -DestinationRoot $destinationRoot
+    $transactionCommitted = $false
+    $transactionRolledBack = $false
+    try {
+        foreach ($packageState in $packageStates) {
+            Write-Host ("{0}: {1} [{2}]" -f $packageState.Package.DisplayName, $packageState.State, $Action)
+            $preferInstallerOk = $false
+            if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (Test-PackageHasPreferInstaller -Package $packageState.Package -InstallerName 'CodeGraph')) {
+                try {
+                    $preferInstallerOk = [bool](Invoke-CodeGraphOfficialInstaller)
+                    if ($preferInstallerOk) {
+                        Write-Host '  CodeGraph official installer succeeded; managed MCP merge components that declare SkipIfInstallerSucceeded will be skipped.'
+                    }
+                }
+                catch {
+                    Write-Host ("  CodeGraph official installer failed; falling back to templates. {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+                    $preferInstallerOk = $false
                 }
             }
-            catch {
-                Write-Host ("  CodeGraph official installer failed; falling back to templates. {0}" -f $_.Exception.Message) -ForegroundColor Yellow
-                $preferInstallerOk = $false
-            }
-        }
-        $installerSucceededByPackage[$packageState.Package.Id] = $preferInstallerOk
 
-        foreach ($entry in $packageState.Components) {
-            $component = $entry.Component
-            if ($processedComponentIds.ContainsKey($component.Id)) {
-                continue
-            }
-
-            $result = $entry.Result
-            $state = $result.State
-            $shouldChange = $true
-            if ($Action -eq 'Install') {
-                $shouldChange = ($state -ne 'Installed') -and ($state -ne 'Legacy')
-            }
-            elseif ($Action -eq 'Uninstall') {
-                $shouldChange = $state -ne 'NotInstalled'
-            }
-
-            $skipForInstaller = $false
-            if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and $preferInstallerOk -and $component.ContainsKey('SkipIfInstallerSucceeded') -and [bool]$component.SkipIfInstallerSucceeded) {
-                $skipForInstaller = $true
-                $shouldChange = $false
-            }
-
-            if (-not $shouldChange) {
-                if ($skipForInstaller) {
-                    Write-Host "  skip $($component.DisplayName) (official installer)"
+            foreach ($entry in $packageState.Components) {
+                $component = $entry.Component
+                if ($processedComponentIds.ContainsKey($component.Id)) {
+                    continue
                 }
-                else {
-                    Write-Host "  skip $($component.DisplayName) ($state)"
-                }
-                $processedComponentIds[$component.Id] = $true
-                continue
-            }
 
-            if ($Action -eq 'Uninstall') {
-                $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $PackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot
-                if ($shared) {
-                    Write-Host "  keep shared dependency $($component.DisplayName)"
+                $result = $entry.Result
+                $state = $result.State
+                $shouldChange = $true
+                if ($Action -eq 'Install') {
+                    $shouldChange = ($state -ne 'Installed') -and ($state -ne 'Legacy')
+                }
+                elseif ($Action -eq 'Uninstall') {
+                    $shouldChange = $state -ne 'NotInstalled'
+                }
+
+                $skipForInstaller = $false
+                if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and $preferInstallerOk -and $component.ContainsKey('SkipIfInstallerSucceeded') -and [bool]$component.SkipIfInstallerSucceeded) {
+                    $skipForInstaller = $true
+                    $shouldChange = $false
+                }
+
+                if (-not $shouldChange) {
+                    if ($skipForInstaller) {
+                        Write-Host "  skip $($component.DisplayName) (official installer)"
+                    }
+                    else {
+                        Write-Host "  skip $($component.DisplayName) ($state)"
+                    }
                     $processedComponentIds[$component.Id] = $true
                     continue
                 }
-            }
 
-            $verb = 'Update'
-            if ($Action -eq 'Uninstall') {
-                $verb = 'Remove'
-            }
-            $targetDescription = "$verb $($component.DisplayName)"
-            if (-not $PSCmdlet.ShouldProcess($result.Path, $targetDescription)) {
+                if ($Action -eq 'Uninstall') {
+                    $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $PackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot
+                    if ($shared) {
+                        Write-Host "  keep shared dependency $($component.DisplayName)"
+                        $processedComponentIds[$component.Id] = $true
+                        continue
+                    }
+                }
+
+                $verb = 'Update'
+                if ($Action -eq 'Uninstall') {
+                    $verb = 'Remove'
+                }
+                $targetDescription = "$verb $($component.DisplayName)"
+                if (-not $PSCmdlet.ShouldProcess($result.Path, $targetDescription)) {
+                    $processedComponentIds[$component.Id] = $true
+                    continue
+                }
+
+                Save-SkillTransactionPath -Transaction $transaction -Path $result.Path
+                Backup-SkillPath -Path $result.Path -DestinationRoot $destinationRoot -BackupRoot $backupRoot -Context $backupContext -NoBackup:$NoBackup
+                if ($Action -eq 'Uninstall') {
+                    Remove-SkillComponentContent -Component $component -Result $result
+                }
+                else {
+                    Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot
+                }
                 $processedComponentIds[$component.Id] = $true
-                continue
             }
+        }
 
-            Backup-SkillPath -Path $result.Path -DestinationRoot $destinationRoot -BackupRoot $backupRoot -Context $backupContext -NoBackup:$NoBackup
-            if ($Action -eq 'Uninstall') {
-                Remove-SkillComponentContent -Component $component -Result $result
-            }
-            else {
-                Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot
-            }
-            $processedComponentIds[$component.Id] = $true
+        $transactionCommitted = $true
+    }
+    catch {
+        $originalMessage = $_.Exception.Message
+        $rollbackErrors = @(Restore-SkillTransaction -Transaction $transaction)
+        if ($rollbackErrors.Count -eq 0) {
+            $transactionRolledBack = $true
+            throw
+        }
+
+        $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+        throw "配布処理に失敗しました: $originalMessage ロールバックにも失敗しました。スナップショットを確認してください: $($transaction.Root) ($rollbackDetails)"
+    }
+    finally {
+        if ($transactionCommitted -or $transactionRolledBack) {
+            Remove-SkillTransaction -Transaction $transaction
+        }
+        else {
+            Write-Warning "配布処理のロールバックに失敗したため、一時スナップショットを保持しています: $($transaction.Root)"
         }
     }
 
