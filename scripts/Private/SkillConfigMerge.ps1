@@ -5,12 +5,12 @@ function ConvertTo-OrderedHashtableFromObject {
     if ($null -eq $InputObject) { return $null }
     if ($InputObject -is [hashtable]) { return $InputObject }
     if ($InputObject -is [System.Collections.IDictionary]) {
-        $map = [ordered]@{}
+        $map = @{}
         foreach ($key in $InputObject.Keys) { $map[$key] = ConvertTo-OrderedHashtableFromObject -InputObject $InputObject[$key] }
         return $map
     }
     if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
-        $map = [ordered]@{}
+        $map = @{}
         foreach ($prop in $InputObject.PSObject.Properties) {
             $map[$prop.Name] = ConvertTo-OrderedHashtableFromObject -InputObject $prop.Value
         }
@@ -38,6 +38,33 @@ function ConvertFrom-JsonHashtable {
 function ConvertTo-PrettyJson {
     param([Parameter(Mandatory)]$InputObject)
     return ($InputObject | ConvertTo-Json -Depth 30)
+}
+
+function ConvertTo-CanonicalJsonValue {
+    param($InputObject)
+    if ($null -eq $InputObject) { return $null }
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        $map = [ordered]@{}
+        foreach ($key in @($InputObject.Keys | Sort-Object { [string]$_ })) {
+            $map[[string]$key] = ConvertTo-CanonicalJsonValue -InputObject $InputObject[$key]
+        }
+        return $map
+    }
+    if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
+        $map = [ordered]@{}
+        foreach ($prop in @($InputObject.PSObject.Properties | Sort-Object Name)) {
+            $map[$prop.Name] = ConvertTo-CanonicalJsonValue -InputObject $prop.Value
+        }
+        return $map
+    }
+    if ($InputObject -is [System.Collections.IEnumerable] -and -not ($InputObject -is [string])) {
+        $list = @()
+        foreach ($item in $InputObject) {
+            $list += ,(ConvertTo-CanonicalJsonValue -InputObject $item)
+        }
+        return $list
+    }
+    return $InputObject
 }
 
 function Get-JsonMergeRootMap {
@@ -72,8 +99,10 @@ function Get-ManagedJsonKeys {
 
 function Test-JsonSubtreeEqual {
     param($Expected, $Actual)
-    $expectedJson = if ($null -eq $Expected) { 'null' } else { ConvertTo-PrettyJson -InputObject $Expected }
-    $actualJson = if ($null -eq $Actual) { 'null' } else { ConvertTo-PrettyJson -InputObject $Actual }
+    $expectedCanonical = ConvertTo-CanonicalJsonValue -InputObject $Expected
+    $actualCanonical = ConvertTo-CanonicalJsonValue -InputObject $Actual
+    $expectedJson = if ($null -eq $expectedCanonical) { 'null' } else { ConvertTo-PrettyJson -InputObject $expectedCanonical }
+    $actualJson = if ($null -eq $actualCanonical) { 'null' } else { ConvertTo-PrettyJson -InputObject $actualCanonical }
     return (Get-NormalizedTextSha256 $expectedJson) -eq (Get-NormalizedTextSha256 $actualJson)
 }
 
@@ -349,7 +378,7 @@ function Get-TomlSectionMap {
     $preamble = New-Object System.Collections.Generic.List[string]
     $current = $null
     $buffer = New-Object System.Collections.Generic.List[string]
-    $lines = if ([string]::IsNullOrEmpty($Content)) { @() } else { $Content -split "`r?`n", -1 }
+    $lines = if ([string]::IsNullOrEmpty($Content)) { @() } else { $Content.Split([char]10) }
     foreach ($line in $lines) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             if ($null -eq $current) {

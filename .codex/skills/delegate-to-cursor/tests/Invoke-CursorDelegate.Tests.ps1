@@ -239,15 +239,15 @@ Describe 'Visual design delegation contract' {
 
         $content | Should Match 'Visual Design Brief'
         $content | Should Match 'Visual Verification'
-        $content | Should Match '視覚設計判断をCursorに委譲'
-        $content | Should Match 'スクリーンショットまたは実行画面'
+        $content | Should Match 'Cursor may decide layout, spacing, colors, typography'
+        $content | Should Match 'visual changes and screenshots for UI tasks'
     }
 
     It 'Cursor側の委譲ガイダンスはUIの視覚反復を要求する' {
         $content = Get-Content -LiteralPath $cursorGuidancePath -Raw
 
         $content | Should Match 'Visual Design Brief'
-        $content | Should Match '最大3回まで視覚的な改善を反復'
-        $content | Should Match 'スクリーンショットまたは実行画面'
+        $content | Should Match 'up to three focused visual refinement passes'
+        $content | Should Match 'screenshot or execution view'
     }
 }

@@ -69,6 +69,34 @@ Describe 'Individual Skill operations' {
         Select-String -LiteralPath $agentsPath -Pattern '# Personal rules' -Quiet | Should Be $true
     }
 
+    It '共通AGENTSガイダンスをCodexとCursorの両方へ反映する' {
+        $destinationRoot = Join-Path $TestDrive 'common-guidance'
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-app-design') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup
+
+        foreach ($relativePath in @('.codex\AGENTS.md', '.cursor\AGENTS.md')) {
+            $agentsPath = Join-Path $destinationRoot $relativePath
+            Select-String -LiteralPath $agentsPath -Pattern 'AI_SKILLS_COMMON_GUIDANCE_START' -Quiet | Should Be $true
+            Select-String -LiteralPath $agentsPath -Pattern 'Write user-facing answers, work reports, and review results in Japanese\.' -Quiet | Should Be $true
+        }
+    }
+
+    It '共通AGENTSガイダンスを共有依存として保持し、最後の関連Skillで削除する' {
+        $destinationRoot = Join-Path $TestDrive 'common-shared'
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena', 'mcp.context7') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+
+        foreach ($relativePath in @('.codex\AGENTS.md', '.cursor\AGENTS.md')) {
+            Select-String -LiteralPath (Join-Path $destinationRoot $relativePath) -Pattern 'AI_SKILLS_COMMON_GUIDANCE_START' -Quiet | Should Be $true
+        }
+
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.context7') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+        foreach ($relativePath in @('.codex\AGENTS.md', '.cursor\AGENTS.md')) {
+            $agentsPath = Join-Path $destinationRoot $relativePath
+            $hasGuidance = (Test-Path -LiteralPath $agentsPath) -and [bool](Select-String -LiteralPath $agentsPath -Pattern 'AI_SKILLS_COMMON_GUIDANCE_START' -Quiet)
+            $hasGuidance | Should Be $false
+        }
+    }
+
     It '手編集状態では停止し、Forceで再インストールできる' {
         $destinationRoot = Join-Path $TestDrive 'force'
         Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-polish') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup
@@ -186,6 +214,20 @@ command = `"keep-me`"
         $removed | Should Match 'mcp_servers\.node_repl'
     }
 
+    It 'TOMLの改行コード差だけでは管理テーブルをChangedと判定しない' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $component = $catalog.ComponentById['component.codex.codegraph-mcp']
+        $destinationRoot = Join-Path $TestDrive 'toml-newline-normalization'
+        $dest = Join-Path $destinationRoot $component.Destination
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+
+        $source = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot $component.Source)
+        [IO.File]::WriteAllText($dest, $source.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+
+        $state = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $state.State | Should Be 'Installed'
+    }
+
     It 'mcp.serenaインストールでguidanceとMCP設定を配置できる' {
         $destinationRoot = Join-Path $TestDrive 'mcp-serena'
         Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
@@ -215,6 +257,24 @@ command = `"keep-me`"
         $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
         (@($json.hooks.preToolUse | ForEach-Object { $_.command }) -contains 'keep-me') | Should Be $true
         (@($json.hooks.preToolUse | ForEach-Object { $_.command }) -contains 'context-mode hook cursor pretooluse') | Should Be $true
+    }
+
+    It 'CodexのHooksByCommand JsonMergeでmanaged hookを検出して追加できる' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        $component = $catalog.ComponentById['component.codex.context-mode-hooks']
+        $destinationRoot = Join-Path $TestDrive 'codex-hooks-merge'
+        $dest = Join-Path $destinationRoot $component.Destination
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Set-Content -LiteralPath $dest -Value (@{ hooks = @{} } | ConvertTo-Json -Depth 10)
+
+        $before = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $before.State | Should Be 'NotInstalled'
+        Install-JsonMergeComponent -Component $component -Result $before -RepositoryRoot $repositoryRoot
+
+        $after = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+        $after.State | Should Be 'Installed'
+        $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
+        (@($json.hooks.PreToolUse[0].hooks | ForEach-Object { $_.command }) -contains 'context-mode hook codex pretooluse') | Should Be $true
     }
 }
 
