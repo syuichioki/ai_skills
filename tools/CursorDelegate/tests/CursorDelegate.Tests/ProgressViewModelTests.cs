@@ -11,14 +11,14 @@ namespace CursorDelegate.Tests;
 /// <summary>進捗ビューアの表示状態を検証します。</summary>
 public sealed class ProgressViewModelTests
 {
-    /// <summary>アシスタント本文を蓄積し、完了後にコピー可能状態へ遷移します。</summary>
+    /// <summary>アシスタント本文を上書きし、完了後にコピー可能状態へ遷移します。</summary>
     [Fact]
-    public void ApplyAssistantText_AccumulatesTextAndEnablesCopyAfterFinal()
+    public void ApplyAssistantText_OverwritesTextAndEnablesCopyAfterFinal()
     {
         var viewModel = new ProgressViewModel();
 
         viewModel.ApplyAssistantText(new AssistantTextUpdate("実", false));
-        viewModel.ApplyAssistantText(new AssistantTextUpdate("装", false));
+        viewModel.ApplyAssistantText(new AssistantTextUpdate("実装", false));
 
         Assert.Equal("実装", viewModel.AssistantText);
         Assert.Equal("実装", viewModel.AssistantDisplayText);
@@ -33,18 +33,26 @@ public sealed class ProgressViewModelTests
         Assert.True(viewModel.IsCompletionBlinking);
     }
 
-    /// <summary>イベント要約はCurrentSummaryへ反映し、Timelineはイベントのみです。</summary>
+    /// <summary>最新イベントはCurrentSummaryへ反映し、直前イベントだけをTimelineへ移します。</summary>
     [Fact]
     public void ApplyEvent_UpdatesSummaryWithoutAssistantText()
     {
         var viewModel = new ProgressViewModel();
-        var progressEvent = new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Read, "読取", "App.xaml を読みました", "App.xaml", false);
+        var firstEvent = new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Read, "読取", "App.xaml を読みました", "App.xaml", false);
+        var secondEvent = new ProgressEvent(1, 2, DateTimeOffset.UtcNow, ProgressKind.Edit, "編集", "App.xaml を編集しました", "App.xaml", false);
 
-        viewModel.ApplyEvent(progressEvent);
+        viewModel.ApplyEvent(firstEvent);
 
         Assert.Equal("App.xaml を読みました", viewModel.CurrentSummary);
         Assert.Equal("App.xaml", viewModel.Detail);
+        Assert.Empty(viewModel.Timeline);
+
+        viewModel.ApplyEvent(secondEvent);
+
+        Assert.Equal("App.xaml を編集しました", viewModel.CurrentSummary);
         Assert.Single(viewModel.Timeline);
+        Assert.Contains("App.xaml を読みました", viewModel.Timeline[0]);
+        Assert.DoesNotContain("App.xaml を編集しました", viewModel.Timeline[0]);
         Assert.Equal("Cursorの説明を待っています", viewModel.AssistantDisplayText);
     }
 
@@ -63,6 +71,7 @@ public sealed class ProgressViewModelTests
         Assert.True(viewModel.AssistantTextCompleted);
         Assert.True(viewModel.ShowCopyButton);
         Assert.Equal("開始しました", viewModel.CurrentSummary);
+        Assert.Empty(viewModel.Timeline);
     }
 
     /// <summary>プレビューは最新約160文字を保持します。</summary>
@@ -112,13 +121,14 @@ public sealed class ProgressProtocolTests
 /// <summary>Named Pipe publisherのsnapshotと増分配信の境界を検証します。</summary>
 public sealed class ProgressPipePublisherTests
 {
-    /// <summary>snapshot済みのassistant本文を再送せず、新しいchunkだけを送ります。</summary>
+    /// <summary>snapshotには最新のassistant本文だけを保持し、新しい本文だけを送ります。</summary>
     [Fact]
-    public async Task Publisher_DoesNotDuplicateAssistantTextAfterSnapshot()
+    public async Task Publisher_OverwritesAssistantTextInSnapshot()
     {
         var pipeName = $"CursorDelegate.Tests.{Guid.NewGuid():N}";
         await using var publisher = new ProgressPipePublisher(pipeName);
         publisher.PublishAssistantText(new AssistantTextUpdate("既存", false));
+        publisher.PublishAssistantText(new AssistantTextUpdate("最新", false));
 
         await using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.In, PipeOptions.Asynchronous);
         using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -126,7 +136,7 @@ public sealed class ProgressPipePublisherTests
         using var reader = new StreamReader(client, new UTF8Encoding(false));
 
         var snapshot = JsonSerializer.Deserialize<ProgressWireMessage>(await reader.ReadLineAsync(connectTimeout.Token) ?? string.Empty, ProgressProtocol.JsonOptions);
-        Assert.Equal("既存", snapshot?.Snapshot?.AssistantText);
+        Assert.Equal("最新", snapshot?.Snapshot?.AssistantText);
 
         publisher.PublishAssistantText(new AssistantTextUpdate("追加", false));
         var update = JsonSerializer.Deserialize<ProgressWireMessage>(await reader.ReadLineAsync(connectTimeout.Token) ?? string.Empty, ProgressProtocol.JsonOptions);

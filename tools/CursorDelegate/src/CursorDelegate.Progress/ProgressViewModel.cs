@@ -25,6 +25,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     private bool _isTerminal;
     private int _readCount;
     private int _changedCount;
+    private ProgressEvent? _currentEvent;
     private readonly HashSet<long> _seenSequences = [];
 
     /// <summary>時系列表示する直近のイベントです。</summary>
@@ -77,6 +78,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         _changedCount = 0;
         Timeline.Clear();
         _seenSequences.Clear();
+        _currentEvent = null;
         foreach (var progressEvent in snapshot.RecentEvents) { ApplyEvent(progressEvent); }
         if (snapshot.Current is not null) { ApplyEvent(snapshot.Current); }
         ApplyAssistantState(snapshot.AssistantText, snapshot.AssistantTextCompleted);
@@ -89,21 +91,21 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (!_seenSequences.Add(progressEvent.Sequence)) { return; }
         if (progressEvent.Kind == ProgressKind.Read) { _readCount++; }
         if (progressEvent.Kind is ProgressKind.Edit or ProgressKind.Write) { _changedCount++; }
+        if (_currentEvent is not null) { AddToTimeline(_currentEvent); }
+        _currentEvent = progressEvent;
         Status = progressEvent.Phase;
         CurrentSummary = progressEvent.Summary;
         Detail = progressEvent.Detail ?? string.Empty;
         IsTerminal |= progressEvent.IsTerminal;
-        Timeline.Insert(0, $"{progressEvent.TimestampUtc.ToLocalTime():HH:mm:ss}  {progressEvent.Phase}  {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : " — " + progressEvent.Detail)}");
-        if (Timeline.Count > 200) { Timeline.RemoveAt(Timeline.Count - 1); }
         UpdateCounts();
     }
 
-    /// <summary>アシスタント本文の増分を画面へ反映します。</summary>
+    /// <summary>最新のアシスタント本文を画面へ反映します。</summary>
     public void ApplyAssistantText(AssistantTextUpdate update)
     {
         if (!string.IsNullOrEmpty(update.Text))
         {
-            AssistantText += update.Text;
+            AssistantText = update.Text;
         }
 
         if (update.IsFinal)
@@ -144,6 +146,12 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         assistantText.Length <= PreviewMaxLength
             ? assistantText
             : assistantText[^PreviewMaxLength..];
+
+    private void AddToTimeline(ProgressEvent progressEvent)
+    {
+        Timeline.Insert(0, $"{progressEvent.TimestampUtc.ToLocalTime():HH:mm:ss}  {progressEvent.Phase}  {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : " — " + progressEvent.Detail)}");
+        if (Timeline.Count > 200) { Timeline.RemoveAt(Timeline.Count - 1); }
+    }
 
     private void UpdateCounts() => Counts = $"読取 {_readCount} / 変更 {_changedCount}";
 

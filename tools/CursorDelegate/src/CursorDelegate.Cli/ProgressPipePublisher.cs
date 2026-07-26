@@ -54,12 +54,15 @@ public sealed class ProgressPipePublisher : IAsyncDisposable
         }
     }
 
-    /// <summary>アシスタント本文の増分を記録し、接続済みビューアへ非同期配信します。</summary>
+    /// <summary>最新のアシスタント本文を記録し、接続済みビューアへ非同期配信します。</summary>
     public void PublishAssistantText(AssistantTextUpdate update)
     {
         lock (_gate)
         {
-            _assistantText += update.Text;
+            if (!string.IsNullOrEmpty(update.Text))
+            {
+                _assistantText = update.Text;
+            }
             if (update.IsFinal)
             {
                 _assistantTextCompleted = true;
