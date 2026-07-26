@@ -35,6 +35,47 @@ public sealed class CommandLineParserTests
         Assert.Contains("同時に指定できません", exception.Message);
     }
 
+    [Fact]
+    public void IsolationAndIdleTimeout_AreParsed()
+    {
+        var parsed = CommandLineParser.Parse(RequiredArguments(
+            "--isolation-mode", "GitWorktree",
+            "--idle-timeout-seconds", "360"));
+
+        Assert.NotNull(parsed.Options);
+        Assert.Equal("GitWorktree", parsed.Options.IsolationMode);
+        Assert.Equal(360, parsed.Options.IdleTimeoutSeconds);
+    }
+
+    [Fact]
+    public void InvalidIdleTimeout_IsRejected()
+    {
+        var exception = Assert.Throws<ArgumentException>(() =>
+            CommandLineParser.Parse(RequiredArguments("--idle-timeout-seconds", "0")));
+
+        Assert.Contains("正の整数", exception.Message);
+    }
+
+    [Fact]
+    public void UseWorktree_MapsToGitWorktree()
+    {
+        var parsed = CommandLineParser.Parse(RequiredArguments("--use-worktree"));
+
+        Assert.NotNull(parsed.Options);
+        Assert.Equal("GitWorktree", parsed.Options.IsolationMode);
+    }
+
+    [Fact]
+    public void UseWorktreeAndInPlace_AreRejected()
+    {
+        var exception = Assert.Throws<ArgumentException>(() =>
+            CommandLineParser.Parse(RequiredArguments(
+                "--use-worktree",
+                "--isolation-mode", "InPlace")));
+
+        Assert.Contains("同時に指定できません", exception.Message);
+    }
+
     private static string[] RequiredArguments(params string[] flags) =>
     [
         "--workspace", "C:\\workspace",

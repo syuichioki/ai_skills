@@ -19,6 +19,8 @@ Describe 'Invoke-CursorDelegate wrapper' {
         ($command.Parameters['BriefPath'].Aliases -contains 'PlanPath') | Should Be $true
         ($command.Parameters.Keys -contains 'ProgressTestMode') | Should Be $true
         ($command.Parameters.Keys -contains 'ListModels') | Should Be $true
+        ($command.Parameters.Keys -contains 'IsolationMode') | Should Be $true
+        ($command.Parameters.Keys -contains 'IdleTimeoutSeconds') | Should Be $true
     }
 
     It '権限モードと既存の権限スイッチを公開する' {
@@ -216,6 +218,79 @@ wpf Cursor guidance
         }
 
         $threw | Should Be $true
+    }
+
+    It 'Git隔離と初回ログ前の二倍timeoutをCLIへ渡す' {
+        $content = Get-Content -LiteralPath $scriptPath -Raw
+
+        $content | Should Match "'--isolation-mode'"
+        $content | Should Match "'--idle-timeout-seconds'"
+    }
+}
+
+Describe 'Cursor delegation finalizer contract' {
+    $finalizerPath = Join-Path $PSScriptRoot '..\scripts\Complete-CursorDelegation.ps1'
+
+    It 'Codex承認、allowed path、local commit、cherry-pick、cleanupを要求する' {
+        $content = Get-Content -LiteralPath $finalizerPath -Raw
+
+        $content | Should Match '\[switch\]\$Approve'
+        $content | Should Match 'UNEXPECTED_FILES'
+        $content | Should Match 'local checkpoint commit'
+        $content | Should Match 'cherry-pick'
+        $content | Should Match "worktree', 'remove"
+        $content | Should Not Match 'git .*push'
+    }
+
+    It '承認済み変更をlocal checkpointとして統合し、成功後だけworktreeを削除する' {
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) ('cursor-finalizer-' + [guid]::NewGuid().ToString('N'))
+        $root = Join-Path $base 'repository'
+        $artifact = Join-Path $base 'artifact'
+        $worktree = Join-Path $artifact 'worktree'
+        try {
+            New-Item -ItemType Directory -Path $root, $artifact -Force | Out-Null
+            $runGit = {
+                param([string[]]$Arguments)
+                $output = @(& git -C $root @Arguments 2>&1)
+                if ($LASTEXITCODE -ne 0) { throw "git failed: $($output -join [Environment]::NewLine)" }
+                $output -join [Environment]::NewLine
+            }
+
+            & $runGit @('init', '--initial-branch', 'main') | Out-Null
+            & $runGit @('config', 'user.email', 'cursor-finalizer-tests@example.invalid') | Out-Null
+            & $runGit @('config', 'user.name', 'Cursor Finalizer Tests') | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'tracked.txt') -Value 'baseline' -NoNewline
+            & $runGit @('add', 'tracked.txt') | Out-Null
+            & $runGit @('commit', '-m', 'baseline') | Out-Null
+            New-Item -ItemType Directory -Path $artifact -Force | Out-Null
+            & $runGit @('worktree', 'add', '--detach', $worktree, 'HEAD') | Out-Null
+            Set-Content -LiteralPath (Join-Path $worktree 'tracked.txt') -Value 'delegated' -NoNewline
+
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $root
+                effectiveWorkspace = $worktree
+                baselineHead = (& $runGit @('rev-parse', 'HEAD')).Trim()
+                baselineBranch = 'main'
+                delegatedWorktree = $worktree
+                primaryWasClean = $true
+                isolationMode = 'GitWorktree'
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $result = & $finalizerPath -ArtifactPath $artifact -AllowedPath @('tracked.txt') -CommitMessage 'codex delegation: finalizer-test' -Approve 2>&1
+
+            ($result -join [Environment]::NewLine) | Should Match 'INTEGRATED commit='
+            (Test-Path -LiteralPath $worktree) | Should Be $false
+            (Get-Content -LiteralPath (Join-Path $root 'tracked.txt') -Raw).Trim() | Should Be 'delegated'
+            (Get-Content -LiteralPath (Join-Path $artifact 'integration-result.json') -Raw) | Should Match 'Integrated'
+            (Get-Content -LiteralPath (Join-Path $artifact 'accepted-commit.txt') -Raw).Trim().Length | Should BeGreaterThan 10
+        }
+        finally {
+            if (Test-Path -LiteralPath $base) {
+                Get-ChildItem -LiteralPath $base -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.IsReadOnly = $false }
+                Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 }
 

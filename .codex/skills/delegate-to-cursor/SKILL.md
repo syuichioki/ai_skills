@@ -72,12 +72,27 @@ Do not rely on adjectives such as “modern” or “いい感じ” alone. Refe
 
 1. Investigate the target repository and applicable `AGENTS.md` instructions. Use the repository's configured semantic analysis tools and verify uncertain external APIs before making the design decision.
 2. For UI work, inspect the closest comparable screen and any supplied reference images before writing the Brief. Write and review the Implementation Brief in the task artifact directory. List every intended modified or added file and symbol in `Relevant Files and Symbols`.
-3. Run `git status --short`. If an intended modified file already has staged or unstaged changes, do not delegate directly into that checkout. Ask for direction or use a clean worktree; unrelated existing changes may remain but must be recorded in the artifact baseline.
-4. Stop editing planned implementation files. Run the delegate script in the Codex App integrated terminal when live progress is required. The C# CLI streams readable lines there, starts a small always-on-top WPF progress viewer, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live. Closing the viewer never interrupts Cursor.
+3. Run `git status --short`. The primary workspace must be clean for the standard Git delegation path. The CLI records HEAD, branch, and status, rejects staged/unstaged/untracked changes, and does not stash, revert, or commit automatically.
+4. Stop editing planned implementation files. The standard Git path creates `<artifact>\worktree` with `git worktree` and passes that directory to Cursor as `--workspace`; do not combine it with Cursor's own worktree generation. The primary workspace remains untouched while Cursor runs. Use `-IsolationMode InPlace` only as an explicit compatibility escape hatch. `-UseWorktree` remains accepted and maps to the standard Git worktree path.
+5. Run the delegate script in the Codex App integrated terminal when live progress is required. The C# CLI streams readable lines there, starts a small always-on-top WPF progress viewer, persists raw JSONL and stderr, and returns Cursor's exit code. Execute-block rendering is supplementary and is not guaranteed to update live. Closing the viewer never interrupts Cursor.
 5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. For UI work, require it to inspect the existing visual system before editing, run the application when possible, inspect a screenshot or live screen, compare it with the visual acceptance criteria, and make up to three focused visual refinement passes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
 6. If runtime or screenshot verification is unavailable, require Cursor to report the exact command, error, and verification state instead of claiming visual validation.
-7. After Cursor exits, review `cursor-result.md`, the baseline and after Git snapshots, `git diff`, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change. Confirm that any visual changes preserve bindings, commands, keyboard behavior, accessibility, and workflow states.
-8. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
+7. After Cursor exits, review `cursor-result.md`, `delegation-repository-state.json`, the baseline and after Git snapshots, the delegated worktree diff, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change. Confirm that any visual changes preserve bindings, commands, keyboard behavior, accessibility, and workflow states.
+8. After Codex review passes, integrate only the approved paths with the finalizer. Cursor must not commit or push:
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Complete-CursorDelegation.ps1" `
+  -ArtifactPath "$env:USERPROFILE\.codex\delegations\<task-id>" `
+  -AllowedPath @('src/approved-file.cs', 'tests/approved-file.Tests.cs') `
+  -CommitMessage 'codex delegation: <task-id>' `
+  -Approve
+```
+
+The finalizer checks the primary workspace, conflicts, allowed paths, diff whitespace errors, stages only approved paths, creates a local checkpoint commit, records its SHA, cherry-picks it into the primary workspace, verifies cleanliness, and removes the delegated worktree only after successful integration. On review failure or integration conflict, it preserves the artifact and worktree. The local checkpoint is never pushed by this workflow; publish through a GitHub PR and squash/merge there if one public commit is desired.
+9. `-IdleTimeoutSeconds` defaults to 180 seconds. Until the first valid Cursor stdout/stderr output, the effective startup timeout is twice the configured value; afterward the configured value applies. A timeout is recorded as `StartupTimeout` or `Stalled` in `cursor-result.md`, and the worktree/artifact are retained.
+10. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
+
+SVN is intentionally unsupported in this workflow. Do not shelve, revert, overwrite, or mutate an SVN working copy automatically; the checkout/patch, branch/merge, and same-working-copy options are tracked in the repository TODO.
 
 ## Invoke Cursor
 

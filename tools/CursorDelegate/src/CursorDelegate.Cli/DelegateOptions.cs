@@ -21,6 +21,12 @@ public sealed class DelegateOptions
     /// <summary>必要時に指定するworktree名です。</summary>
     public string? WorktreeName { get; init; }
 
+    /// <summary>リポジトリ隔離方式です。</summary>
+    public string IsolationMode { get; init; } = "Auto";
+
+    /// <summary>初回出力後に適用するアイドルタイムアウト秒数です。</summary>
+    public int IdleTimeoutSeconds { get; init; } = 180;
+
     /// <summary>Cursorの確認を強制承認するかどうかです。</summary>
     public bool Force { get; init; }
 
@@ -107,6 +113,19 @@ public static class CommandLineParser
         {
             throw new ArgumentException("--worktree-nameには--use-worktreeが必要です。");
         }
+        var isolationMode = values.GetValueOrDefault("isolation-mode") ?? "Auto";
+        if (isolationMode is not ("Auto" or "GitWorktree" or "InPlace"))
+        {
+            throw new ArgumentException("isolation-modeはAuto、GitWorktree、InPlaceのいずれかです。");
+        }
+        if (flags.Contains("use-worktree") && isolationMode == "InPlace")
+        {
+            throw new ArgumentException("--use-worktreeと--isolation-mode InPlaceは同時に指定できません。");
+        }
+        if (!int.TryParse(values.GetValueOrDefault("idle-timeout-seconds") ?? "180", out var idleTimeoutSeconds) || idleTimeoutSeconds <= 0)
+        {
+            throw new ArgumentException("idle-timeout-secondsには正の整数を指定してください。");
+        }
         if (flags.Contains("disable-sandbox") && flags.Contains("sandbox-enabled"))
         {
             throw new ArgumentException("--disable-sandboxと--sandbox-enabledは同時に指定できません。");
@@ -120,6 +139,8 @@ public static class CommandLineParser
             AdditionalInstructions = values.GetValueOrDefault("additional-instructions"),
             UseWorktree = flags.Contains("use-worktree"),
             WorktreeName = values.GetValueOrDefault("worktree-name"),
+            IsolationMode = flags.Contains("use-worktree") ? "GitWorktree" : isolationMode,
+            IdleTimeoutSeconds = idleTimeoutSeconds,
             Force = flags.Contains("force"),
             DisableSandbox = flags.Contains("disable-sandbox"),
             SandboxEnabled = flags.Contains("sandbox-enabled"),
