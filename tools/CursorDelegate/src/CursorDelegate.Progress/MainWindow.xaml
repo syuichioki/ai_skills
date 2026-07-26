@@ -17,8 +17,8 @@
                     <TextBlock Text="{Binding Status}" Foreground="#7FDBCA" HorizontalAlignment="Right" />
                 </DockPanel>
                 <StackPanel Grid.Row="1" Margin="0,10,0,4">
-                    <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Detail}" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="16" FontWeight="SemiBold"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <DockPanel Grid.Row="2">
                     <TextBlock Text="{Binding Counts}" Foreground="#9A9A9A" />
@@ -42,8 +42,8 @@
                 <Border Grid.Row="1" Margin="0,14,0,10" Padding="14" Background="#2A2A2A" CornerRadius="4">
                     <StackPanel>
                         <TextBlock Text="現在の作業" Foreground="#AAAAAA" />
-                        <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding Detail}" Foreground="#C8C8C8" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="24" FontWeight="SemiBold"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Border>
                 <ListBox Grid.Row="2" ItemsSource="{Binding Timeline}" Background="#141414" Foreground="#E0E0E0" BorderBrush="#444444" />
