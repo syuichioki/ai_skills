@@ -10,6 +10,7 @@ public static class Program
 {
     private const int ProgressViewerFailureExitCode = 70;
     private const int TrayCancellationExitCode = 3;
+    private const int DelegationTimeoutExitCode = 124;
 
     /// <summary>CLIエントリポイントです。</summary>
     public static async Task<int> Main(string[] args)
@@ -54,7 +55,13 @@ public static class Program
         Directory.CreateDirectory(artifactPath);
         File.Copy(briefPath, Path.Combine(artifactPath, "implementation-brief.md"));
 
-        var beforeStatus = await SaveGitSnapshotAsync(workspace, artifactPath, "before").ConfigureAwait(false);
+        DelegationRepositorySession? repositorySession = null;
+        DelegationRepositoryState? repositoryState = null;
+        var executionWorkspace = workspace;
+        var beforeStatus = default(string);
+        DelegationTimeoutDecision? timeoutDecision = null;
+        DateTimeOffset? lastProgressAt = null;
+        string? lastProgressEvent = null;
         var state = new CursorRunState();
         var sequence = 0L;
         var terminalSent = false;
@@ -68,6 +75,8 @@ public static class Program
         {
             var progressEvent = new ProgressEvent(1, Interlocked.Increment(ref sequence), DateTimeOffset.UtcNow, kind, phase, summary, detail, isTerminal);
             publisher.Publish(progressEvent);
+            lastProgressAt = progressEvent.TimestampUtc;
+            lastProgressEvent = $"{phase}: {summary}";
             terminalSent |= isTerminal;
             if (isTerminal) { terminalKind = kind; }
             Console.WriteLine(ToConsoleLine(progressEvent));
@@ -79,6 +88,13 @@ public static class Program
         Exception? delegationException = null;
         try
         {
+            var requestedIsolationMode = options.UseWorktree ? "GitWorktree" : options.IsolationMode;
+            repositorySession = await DelegationRepositorySession.PrepareAsync(workspace, artifactPath, requestedIsolationMode).ConfigureAwait(false);
+            repositoryState = repositorySession.State;
+            await repositorySession.WriteStateAsync(artifactPath).ConfigureAwait(false);
+            executionWorkspace = repositorySession.EffectiveWorkspace;
+            beforeStatus = await SaveGitSnapshotAsync(executionWorkspace, artifactPath, "before").ConfigureAwait(false);
+
             Emit(ProgressKind.Start, "開始", "成果物を作成しました", artifactPath, false);
             if (!viewer.Started)
             {
@@ -87,12 +103,14 @@ public static class Program
 
             var invocation = ResolveCursorInvocation(options.CursorCommand);
             var prompt = CreateDelegationPrompt(Path.Combine(artifactPath, "implementation-brief.md"), options.AdditionalInstructions);
-            var cursorArguments = CreateCursorArguments(options, workspace, prompt);
+            var cursorArguments = CreateCursorArguments(options, executionWorkspace, prompt);
             var commandLine = string.Join(' ', new[] { invocation.DisplayName }.Concat(cursorArguments.Take(cursorArguments.Count - 1)).Append("[delegation prompt]"));
             await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-command.txt"), commandLine, new UTF8Encoding(false)).ConfigureAwait(false);
 
             Emit(ProgressKind.Start, "開始", "Cursor実装委譲を開始しました", options.Model, false);
-            cursorExitCode = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit, controlListener.ExitToken).ConfigureAwait(false);
+            var cursorRun = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit, options.IdleTimeoutSeconds, controlListener.ExitToken).ConfigureAwait(false);
+            cursorExitCode = cursorRun.ExitCode;
+            timeoutDecision = cursorRun.TimeoutDecision;
             cancelledFromTray = controlListener.ExitRequested;
             if (cancelledFromTray)
             {
@@ -123,8 +141,8 @@ public static class Program
         }
 
         var endedAt = DateTimeOffset.UtcNow;
-        var afterStatus = await SaveGitSnapshotAsync(workspace, artifactPath, "after").ConfigureAwait(false);
-        await WriteCursorResultAsync(artifactPath, workspace, options, startedAt, endedAt, cursorExitCode, state, beforeStatus, afterStatus, cancelledFromTray).ConfigureAwait(false);
+        var afterStatus = await SaveGitSnapshotAsync(executionWorkspace, artifactPath, "after").ConfigureAwait(false);
+        await WriteCursorResultAsync(artifactPath, executionWorkspace, options, startedAt, endedAt, cursorExitCode, state, beforeStatus, afterStatus, cancelledFromTray, repositoryState, timeoutDecision, lastProgressAt, lastProgressEvent).ConfigureAwait(false);
 
         var viewerResult = await ConfirmProgressViewerAsync(options.ProgressTestMode, viewer).ConfigureAwait(false);
         var finalExitCode = cancelledFromTray
@@ -154,11 +172,6 @@ public static class Program
         var arguments = new List<string> { "--workspace", workspace, "--trust", "--print", "--output-format", "stream-json", "--stream-partial-output" };
         if (options.Mode != "default") { arguments.AddRange(["--mode", options.Mode]); }
         if (!string.IsNullOrWhiteSpace(options.Model)) { arguments.AddRange(["--model", options.Model]); }
-        if (options.UseWorktree)
-        {
-            arguments.Add("--worktree");
-            if (!string.IsNullOrWhiteSpace(options.WorktreeName)) { arguments.Add(options.WorktreeName); }
-        }
         if (options.Force) { arguments.Add("--force"); }
         if (options.SandboxEnabled) { arguments.AddRange(["--sandbox", "enabled"]); }
         else if (options.DisableSandbox) { arguments.AddRange(["--sandbox", "disabled"]); }
@@ -181,13 +194,14 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         return string.IsNullOrWhiteSpace(additionalInstructions) ? prompt : $"{prompt}\nAdditional approved instructions:\n{additionalInstructions}";
     }
 
-    private static async Task<int> RunCursorAsync(
+    private static async Task<CursorExecutionResult> RunCursorAsync(
         ProcessInvocation invocation,
         IReadOnlyList<string> cursorArguments,
         string artifactPath,
         CursorRunState state,
         bool verboseEvents,
         Action<ProgressKind, string, string, string?, bool> emit,
+        int idleTimeoutSeconds,
         CancellationToken cancellationToken)
     {
         var startInfo = CreateStartInfo(invocation, cursorArguments);
@@ -209,10 +223,12 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
             }
         });
 
+        var timeoutTracker = new DelegationProgressTracker(idleTimeoutSeconds);
         await using var rawWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-raw.jsonl"), false, new UTF8Encoding(false));
         await using var stderrWriter = new StreamWriter(Path.Combine(artifactPath, "cursor-stderr.log"), false, new UTF8Encoding(false));
         var stdoutTask = PumpLinesAsync(process.StandardOutput, async line =>
         {
+            if (!string.IsNullOrWhiteSpace(line)) { timeoutTracker.ObserveOutput(DateTimeOffset.UtcNow); }
             await rawWriter.WriteLineAsync(line).ConfigureAwait(false);
             await rawWriter.FlushAsync().ConfigureAwait(false);
             foreach (var item in CursorEventFormatter.ParseStdout(line, state, verboseEvents))
@@ -222,39 +238,76 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         });
         var stderrTask = PumpLinesAsync(process.StandardError, async line =>
         {
+            if (!string.IsNullOrWhiteSpace(line)) { timeoutTracker.ObserveOutput(DateTimeOffset.UtcNow); }
             await stderrWriter.WriteLineAsync(line).ConfigureAwait(false);
             await stderrWriter.FlushAsync().ConfigureAwait(false);
             var item = CursorEventFormatter.ParseStderr(line);
             emit(item.Kind, item.Phase, item.Summary, item.Detail, item.IsTerminal);
         });
 
+        using var timeoutCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timeoutTask = MonitorTimeoutAsync(process, timeoutTracker, emit, timeoutCancellation.Token);
         try
         {
-            await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync(cancellationToken)).ConfigureAwait(false);
-            return process.ExitCode;
+            var processTask = process.WaitForExitAsync(cancellationToken);
+            var completed = await Task.WhenAny(processTask, timeoutTask).ConfigureAwait(false);
+            if (completed == timeoutTask)
+            {
+                var decision = await timeoutTask.ConfigureAwait(false);
+                TryKillProcessTree(process);
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+                emit(ProgressKind.Failed, "タイムアウト", decision.Phase == DelegationTimeoutPhase.Startup ? "StartupTimeout" : "Stalled", $"猶予: {decision.EffectiveTimeout.TotalSeconds:0}秒", true);
+                return new CursorExecutionResult(DelegationTimeoutExitCode, decision);
+            }
+
+            await processTask.ConfigureAwait(false);
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            return new CursorExecutionResult(process.ExitCode, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if (!process.HasExited)
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch
-                {
-                    // 終了競合は無視します。
-                }
-
-                await process.WaitForExitAsync().ConfigureAwait(false);
-            }
-
+            TryKillProcessTree(process);
+            if (!process.HasExited) { await process.WaitForExitAsync().ConfigureAwait(false); }
             await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
-            return TrayCancellationExitCode;
+            return new CursorExecutionResult(TrayCancellationExitCode, null);
         }
         finally
         {
+            timeoutCancellation.Cancel();
+            try { await timeoutTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
             killRegistration.Dispose();
+        }
+    }
+
+    private static async Task<DelegationTimeoutDecision> MonitorTimeoutAsync(
+        Process process,
+        DelegationProgressTracker tracker,
+        Action<ProgressKind, string, string, string?, bool> emit,
+        CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var decision = tracker.GetTimeoutDecision(DateTimeOffset.UtcNow);
+            if (!decision.IsTimedOut || process.HasExited) { continue; }
+            emit(ProgressKind.Warning, "タイムアウト監視", decision.Phase == DelegationTimeoutPhase.Startup ? "StartupTimeoutを検出しました" : "Stalledを検出しました", $"最終出力: {decision.LastOutputAt:O}", false);
+            return decision;
+        }
+
+        throw new OperationCanceledException(cancellationToken);
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); }
+        }
+        catch
+        {
+            // 終了競合は最終artifactで報告します。
         }
     }
 
@@ -333,7 +386,18 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
 
     private static async Task<string?> SaveGitSnapshotAsync(string workspace, string artifactPath, string suffix)
     {
-        var isRepository = (await RunCaptureAsync("git", ["-C", workspace, "rev-parse", "--is-inside-work-tree"]).ConfigureAwait(false)).Trim() == "true";
+        string isRepositoryOutput;
+        try
+        {
+            isRepositoryOutput = await RunCaptureAsync("git", ["-C", workspace, "rev-parse", "--is-inside-work-tree"]).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            await File.WriteAllTextAsync(Path.Combine(artifactPath, $"git-status-{suffix}.txt"), $"Git repository was not detected: {exception.Message}", new UTF8Encoding(false)).ConfigureAwait(false);
+            return null;
+        }
+
+        var isRepository = isRepositoryOutput.Trim() == "true";
         if (!isRepository)
         {
             await File.WriteAllTextAsync(Path.Combine(artifactPath, $"git-status-{suffix}.txt"), "Git repository was not detected.", new UTF8Encoding(false)).ConfigureAwait(false);
@@ -346,7 +410,7 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         return status;
     }
 
-    private static async Task WriteCursorResultAsync(string artifactPath, string workspace, DelegateOptions options, DateTimeOffset startedAt, DateTimeOffset endedAt, int exitCode, CursorRunState state, string? beforeStatus, string? afterStatus, bool cancelledFromTray)
+    private static async Task WriteCursorResultAsync(string artifactPath, string workspace, DelegateOptions options, DateTimeOffset startedAt, DateTimeOffset endedAt, int exitCode, CursorRunState state, string? beforeStatus, string? afterStatus, bool cancelledFromTray, DelegationRepositoryState? repositoryState, DelegationTimeoutDecision? timeoutDecision, DateTimeOffset? lastProgressAt, string? lastProgressEvent)
     {
         var difference = beforeStatus is null || afterStatus is null ? "Git repository was not detected." :
             string.Join(Environment.NewLine, afterStatus.Split('\n').Except(beforeStatus.Split('\n')));
@@ -372,7 +436,27 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
 - Exit code: {exitCode}
 - Cancelled from tray: {cancelledFromTray}
 - JSON parse warnings: {state.ParseFailures}
+- Last progress at: {lastProgressAt?.ToString("O") ?? "None"}
+- Last progress event: {lastProgressEvent ?? "なし"}
 {cancellationSection}
+## Repository
+
+- Kind: {repositoryState?.RepositoryKind.ToString() ?? "Unknown"}
+- Primary workspace: {repositoryState?.PrimaryWorkspace ?? "Unknown"}
+- Effective workspace: {repositoryState?.EffectiveWorkspace ?? workspace}
+- Baseline HEAD: {repositoryState?.BaselineHead ?? "Unknown"}
+- Baseline branch: {repositoryState?.BaselineBranch ?? "Unknown"}
+- Delegated worktree: {repositoryState?.DelegatedWorktree ?? "なし"}
+- Isolation mode: {repositoryState?.IsolationMode ?? options.IsolationMode}
+
+## Timeout
+
+- Phase: {(timeoutDecision is null ? "None" : timeoutDecision.Phase.ToString())}
+- Configured timeout seconds: {options.IdleTimeoutSeconds}
+- Effective timeout seconds: {(timeoutDecision is null ? "None" : timeoutDecision.EffectiveTimeout.TotalSeconds.ToString("0"))}
+- Last output at: {(timeoutDecision?.LastOutputAt is null ? "None" : timeoutDecision.LastOutputAt.Value.ToString("O"))}
+- State: {(timeoutDecision is null ? "NotTimedOut" : timeoutDecision.Phase == DelegationTimeoutPhase.Startup ? "StartupTimeout" : "Stalled")}
+
 ## Cursor Result
 
 {state.FinalResult ?? "Cursor did not emit a result event."}
@@ -488,6 +572,7 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
     }
 
     private sealed record ProcessInvocation(string FileName, IReadOnlyList<string> PrefixArguments, string DisplayName);
+    private sealed record CursorExecutionResult(int ExitCode, DelegationTimeoutDecision? TimeoutDecision);
     private sealed record ProgressViewerProcess(Process? Process, bool Started, string? Error);
     private sealed record ProgressViewerCloseResult(bool Closed, bool TimedOut);
 }

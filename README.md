@@ -105,6 +105,22 @@ Codex で Context Mode の hook ルーティングを有効にする場合、`%U
   -BriefPath "$env:USERPROFILE\.codex\delegations\example\implementation-brief.md"
 ```
 
+Gitリポジトリでは、既定の`IsolationMode Auto`が専用worktree方式を選択します。実行前にprimary workspaceがcleanでない場合は停止し、自動stash・revert・commitは行いません。Cursorはartifact配下の`worktree`へ実装し、Cursor自身のworktree生成やcommit/pushは使いません。既存の`-UseWorktree`は互換用に残り、`GitWorktree`として扱われます。`-IsolationMode InPlace`は明示指定時だけ利用してください。
+
+Codexレビュー後の統合は、承認したファイルだけを対象に次のfinalizerを実行します。
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Complete-CursorDelegation.ps1" `
+  -ArtifactPath "$env:USERPROFILE\.codex\delegations\<task-id>" `
+  -AllowedPath @('src/approved-file.cs', 'tests/approved-file.Tests.cs') `
+  -CommitMessage 'codex delegation: <task-id>' `
+  -Approve
+```
+
+これはlocal checkpoint commitを作成し、SHAをartifactへ記録してprimaryへcherry-pickします。統合成功後だけworktreeを削除します。公開時にGitHub上の履歴を1コミットへまとめる場合は、PRのSquash and mergeを使用します。失敗・競合・レビュー不合格時はworktreeとartifactを保持します。
+
+`-IdleTimeoutSeconds`の既定値は180秒です。Cursorから最初の有効なstdout/stderr出力を受信するまでは設定値の2倍（既定360秒）を適用し、その後は設定値へ戻します。起動前停滞は`StartupTimeout`、起動後停滞は`Stalled`としてartifactへ記録します。
+
 CLIはCodex Appの統合端末へ簡潔な進捗をstdoutで出力し、同時に小型・常時最前面のWPFビューアを起動します。ビューアをクリックすると詳細表示へ切り替わります。ビューアを閉じてもCursor実行は継続し、通常実行の終了コードには影響しません。処理が完了・失敗・キャンセルのいずれかの終端状態になると、ビューアとタスクトレイアイコンは10秒後に自動終了します。
 
 テストでは `-ProgressTestMode` を付けます。Cursorの成功・失敗を表示した後、ビューアは2秒で閉じます。CLIは最大10秒その終了を待ち、Cursor失敗時はその終了コードを、Cursor成功かつビューア終了確認失敗時は70を返します。成果物の `progress-test-result.json` で、Cursor結果とビューア終了確認を個別に判定できます。

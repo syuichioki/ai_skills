@@ -22,6 +22,14 @@ param(
     [string]$WorktreeName,
 
     [Parameter(ParameterSetName = 'Delegate')]
+    [ValidateSet('Auto', 'GitWorktree', 'InPlace')]
+    [string]$IsolationMode = 'Auto',
+
+    [Parameter(ParameterSetName = 'Delegate')]
+    [ValidateRange(1, 86400)]
+    [int]$IdleTimeoutSeconds = 180,
+
+    [Parameter(ParameterSetName = 'Delegate')]
     [switch]$Force,
 
     [Parameter(ParameterSetName = 'Delegate')]
@@ -85,6 +93,8 @@ try {
             @('--artifact-root', $ArtifactRoot),
             @('--task-id', $TaskId),
             @('--mode', $Mode),
+            @('--isolation-mode', $IsolationMode),
+            @('--idle-timeout-seconds', $IdleTimeoutSeconds),
             @('--cursor-command', $CursorCommand)
         )) {
             $arguments.Add($pair[0])
