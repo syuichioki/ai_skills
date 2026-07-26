@@ -25,10 +25,44 @@ function Invoke-GitCommand {
         [Parameter(Mandatory = $true)][string[]]$Arguments
     )
 
-    $output = @(& git -C $WorkingDirectory @Arguments 2>&1)
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = 'git'
+    $startInfo.WorkingDirectory = $WorkingDirectory
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.ArgumentList.Add('-C')
+    $startInfo.ArgumentList.Add($WorkingDirectory)
+    foreach ($argument in $Arguments) {
+        $startInfo.ArgumentList.Add($argument)
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw 'git processを開始できませんでした。'
+        }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult().TrimEnd()
+        $stderr = $stderrTask.GetAwaiter().GetResult().TrimEnd()
+        $exitCode = $process.ExitCode
+    }
+    finally {
+        $process.Dispose()
+    }
+
+    $output = if ($exitCode -eq 0) {
+        $stdout
+    }
+    else {
+        @($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Join-String -Separator ([Environment]::NewLine)
+    }
     [pscustomobject]@{
-        ExitCode = $LASTEXITCODE
-        Output   = (@($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
+        ExitCode = $exitCode
+        Output   = $output
     }
 }
 
@@ -53,7 +87,15 @@ if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
 }
 
 $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-if ([string]$state.repositoryKind -ne 'Git') {
+$repositoryKind = [string]$state.repositoryKind
+if ($repositoryKind -match '^\d+$') {
+    $repositoryKind = switch ([int]$repositoryKind) {
+        0 { 'Git' }
+        1 { 'Svn' }
+        default { $repositoryKind }
+    }
+}
+if ($repositoryKind -ne 'Git') {
     throw "REPOSITORY_NOT_GIT: repositoryKind=$($state.repositoryKind)"
 }
 
