@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CursorDelegate.Cli;
 
@@ -92,7 +93,7 @@ public sealed class DelegationRepositorySession
     public async Task WriteStateAsync(string artifactPath, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(artifactPath);
-        var json = JsonSerializer.Serialize(State, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(State, RepositoryStateJsonOptions.Create());
         await File.WriteAllTextAsync(Path.Combine(artifactPath, "delegation-repository-state.json"), json, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
     }
 
@@ -277,4 +278,19 @@ public sealed class DelegationRepositorySession
     }
 
     private sealed record CommandResult(int ExitCode, string StdOut, string StdErr);
+}
+
+/// <summary>PowerShell finalizerと互換なrepository state JSONオプションです。</summary>
+internal static class RepositoryStateJsonOptions
+{
+    private static readonly JsonSerializerOptions Options = CreateOptions();
+
+    public static JsonSerializerOptions Create() => Options;
+
+    private static JsonSerializerOptions CreateOptions()
+    {
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        options.Converters.Add(new JsonStringEnumConverter());
+        return options;
+    }
 }

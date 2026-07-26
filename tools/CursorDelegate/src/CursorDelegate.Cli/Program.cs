@@ -46,7 +46,7 @@ public static class Program
 
         var artifactRoot = Path.GetFullPath(options.ArtifactRoot);
         Directory.CreateDirectory(artifactRoot);
-        ClearExpiredArtifacts(artifactRoot);
+        ArtifactRetentionManager.Maintain(artifactRoot, Console.WriteLine);
         var artifactPath = Path.Combine(artifactRoot, options.TaskId);
         if (Directory.Exists(artifactPath))
         {
@@ -472,18 +472,6 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
 ~~~
 """;
         await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-result.md"), content, new UTF8Encoding(false)).ConfigureAwait(false);
-    }
-
-    private static void ClearExpiredArtifacts(string artifactRoot)
-    {
-        var cutoff = DateTime.UtcNow.AddDays(-7);
-        foreach (var directory in Directory.EnumerateDirectories(artifactRoot))
-        {
-            var info = new DirectoryInfo(directory);
-            if (info.LastWriteTimeUtc >= cutoff || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { continue; }
-            Directory.Delete(directory, true);
-            Console.WriteLine($"[Cursor][CLEANUP] 7日を超えた成果物を削除しました: {info.Name}");
-        }
     }
 
     private static async Task<string> RunCaptureAsync(string fileName, IReadOnlyList<string> arguments)

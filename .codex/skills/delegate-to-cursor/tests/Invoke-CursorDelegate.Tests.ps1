@@ -294,6 +294,217 @@ Describe 'Cursor delegation finalizer contract' {
     }
 }
 
+Describe 'Cursor delegation abandon contract' {
+    $abandonPath = Join-Path $PSScriptRoot '..\scripts\Abandon-CursorDelegation.ps1'
+
+    It '承認、理由、監査出力、強制worktree削除を要求する' {
+        $content = Get-Content -LiteralPath $abandonPath -Raw
+
+        $content | Should Match '\[switch\]\$ApproveDiscard'
+        $content | Should Match 'abandon-audit\.json'
+        $content | Should Match "worktree', 'remove', '--force"
+        $content | Should Match "'Abandoned'"
+        $content | Should Not Match 'git .*push'
+        $content | Should Not Match 'worktree prune'
+    }
+
+    It '明示承認がない場合は破棄を拒否する' {
+        $threw = $false
+        try {
+            & $abandonPath -ArtifactPath $TestDrive -Reason 'approval test' -ApproveDiscard:$false 2>&1 | Out-Null
+        }
+        catch {
+            $threw = $true
+            $_.Exception.Message | Should Match 'APPROVAL_REQUIRED'
+        }
+
+        $threw | Should Be $true
+    }
+
+    It 'primary自身またはartifact外のworktreeを拒否する' {
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) ('cursor-abandon-path-' + [guid]::NewGuid().ToString('N'))
+        $primary = Join-Path $base 'repository'
+        $artifact = Join-Path $base 'artifact'
+        try {
+            New-Item -ItemType Directory -Path $primary, $artifact -Force | Out-Null
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $primary
+                delegatedWorktree = $primary
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $selfError = $null
+            try {
+                & $abandonPath -ArtifactPath $artifact -Reason 'self path test' -ApproveDiscard 2>&1 | Out-Null
+            }
+            catch {
+                $selfError = $_.Exception.Message
+            }
+            $selfError | Should Match 'DELEGATED_PATH_NOT_DISTINCT'
+
+            $outside = Join-Path $base 'outside-worktree'
+            New-Item -ItemType Directory -Path $outside -Force | Out-Null
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $primary
+                delegatedWorktree = $outside
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $outsideError = $null
+            try {
+                & $abandonPath -ArtifactPath $artifact -Reason 'outside path test' -ApproveDiscard 2>&1 | Out-Null
+            }
+            catch {
+                $outsideError = $_.Exception.Message
+            }
+            $outsideError | Should Match 'WORKTREE_NOT_ARTIFACT_OWNED'
+        }
+        finally {
+            if (Test-Path -LiteralPath $base) {
+                Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Git未登録のartifact worktreeを拒否する' {
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) ('cursor-abandon-unregistered-' + [guid]::NewGuid().ToString('N'))
+        $primary = Join-Path $base 'repository'
+        $artifact = Join-Path $base 'artifact'
+        $worktree = Join-Path $artifact 'worktree'
+        try {
+            New-Item -ItemType Directory -Path $primary, $worktree -Force | Out-Null
+            & git -C $primary init --initial-branch main 2>&1 | Out-Null
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $primary
+                delegatedWorktree = $worktree
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $registrationError = $null
+            try {
+                & $abandonPath -ArtifactPath $artifact -Reason 'unregistered test' -ApproveDiscard 2>&1 | Out-Null
+            }
+            catch {
+                $registrationError = $_.Exception.Message
+            }
+
+            $registrationError | Should Match 'WORKTREE_NOT_REGISTERED'
+            (Test-Path -LiteralPath $worktree) | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $base) {
+                Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'dirty delegated worktreeを監査して破棄し、primaryを変更しない' {
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) ('cursor-abandon-' + [guid]::NewGuid().ToString('N'))
+        $root = Join-Path $base 'repository'
+        $artifact = Join-Path $base 'artifact'
+        $worktree = Join-Path $artifact 'worktree'
+        try {
+            New-Item -ItemType Directory -Path $root, $artifact -Force | Out-Null
+            $runGit = {
+                param([string[]]$Arguments)
+                $output = @(& git -C $root @Arguments 2>&1)
+                if ($LASTEXITCODE -ne 0) { throw "git failed: $($output -join [Environment]::NewLine)" }
+                $output -join [Environment]::NewLine
+            }
+
+            & $runGit @('init', '--initial-branch', 'main') | Out-Null
+            & $runGit @('config', 'user.email', 'cursor-abandon-tests@example.invalid') | Out-Null
+            & $runGit @('config', 'user.name', 'Cursor Abandon Tests') | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'tracked.txt') -Value 'baseline' -NoNewline
+            & $runGit @('add', 'tracked.txt') | Out-Null
+            & $runGit @('commit', '-m', 'baseline') | Out-Null
+            & $runGit @('worktree', 'add', '--detach', $worktree, 'HEAD') | Out-Null
+            Set-Content -LiteralPath (Join-Path $worktree 'tracked.txt') -Value 'dirty delegated' -NoNewline
+
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $root
+                effectiveWorkspace = $worktree
+                baselineHead = (& $runGit @('rev-parse', 'HEAD')).Trim()
+                baselineBranch = 'main'
+                delegatedWorktree = $worktree
+                primaryWasClean = $true
+                isolationMode = 'GitWorktree'
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $result = & $abandonPath -ArtifactPath $artifact -Reason 'failed delegation test abandon' -ApproveDiscard 2>&1
+
+            ($result -join [Environment]::NewLine) | Should Match 'ABANDONED worktree='
+            (Test-Path -LiteralPath $worktree) | Should Be $false
+            (Get-Content -LiteralPath (Join-Path $root 'tracked.txt') -Raw).Trim() | Should Be 'baseline'
+            (Get-Content -LiteralPath (Join-Path $artifact 'integration-result.json') -Raw) | Should Match 'Abandoned'
+            (Test-Path -LiteralPath (Join-Path $artifact 'abandon-audit.json')) | Should Be $true
+            (Test-Path -LiteralPath (Join-Path $artifact 'abandon-status.txt')) | Should Be $true
+            (Test-Path -LiteralPath (Join-Path $artifact 'abandon-diff.stat.txt')) | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $base) {
+                Get-ChildItem -LiteralPath $base -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.IsReadOnly = $false }
+                Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'worktreeが存在しない場合は破棄せず診断を返す' {
+        $base = Join-Path ([System.IO.Path]::GetTempPath()) ('cursor-abandon-missing-' + [guid]::NewGuid().ToString('N'))
+        $root = Join-Path $base 'repository'
+        $artifact = Join-Path $base 'artifact'
+        $worktree = Join-Path $artifact 'worktree'
+        try {
+            New-Item -ItemType Directory -Path $root, $artifact -Force | Out-Null
+            & git -C $root init --initial-branch main 2>&1 | Out-Null
+            & git -C $root config user.email 'cursor-abandon-tests@example.invalid' 2>&1 | Out-Null
+            & git -C $root config user.name 'Cursor Abandon Tests' 2>&1 | Out-Null
+
+            [ordered]@{
+                repositoryKind = 'Git'
+                primaryWorkspace = $root
+                effectiveWorkspace = $worktree
+                delegatedWorktree = $worktree
+                isolationMode = 'GitWorktree'
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'delegation-repository-state.json')
+
+            $threw = $false
+            try {
+                & $abandonPath -ArtifactPath $artifact -Reason 'missing worktree' -ApproveDiscard 2>&1 | Out-Null
+            }
+            catch {
+                $threw = $true
+                $_.Exception.Message | Should Match 'WORKTREE_NOT_FOUND'
+            }
+
+            $threw | Should Be $true
+            (Test-Path -LiteralPath $artifact) | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $base) {
+                Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+Describe 'Cursor delegation repository state contract' {
+    It 'C#が書き込むrepositoryKind文字列をfinalizerが受け入れる' {
+        $json = @'
+{
+  "RepositoryKind": "Git",
+  "PrimaryWorkspace": "C:\\repo",
+  "EffectiveWorkspace": "C:\\artifact\\worktree",
+  "DelegatedWorktree": "C:\\artifact\\worktree",
+  "IsolationMode": "GitWorktree"
+}
+'@
+        $state = $json | ConvertFrom-Json
+        [string]$state.repositoryKind | Should Be 'Git'
+    }
+}
+
 Describe 'Visual design delegation contract' {
     $skillPath = Join-Path $PSScriptRoot '..\SKILL.md'
     $codexGuidancePath = Join-Path $PSScriptRoot '..\..\..\..\.codex\AGENTS.md'

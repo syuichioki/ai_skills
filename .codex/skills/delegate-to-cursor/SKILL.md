@@ -78,6 +78,10 @@ Do not rely on adjectives such as “modern” or “いい感じ” alone. Refe
 5. Let Cursor implement, build, test, and correct only straightforward failures caused by its changes. For UI work, require it to inspect the existing visual system before editing, run the application when possible, inspect a screenshot or live screen, compare it with the visual acceptance criteria, and make up to three focused visual refinement passes. Do not ask Cursor to redefine requirements, make architectural decisions, commit, push, or edit the Brief.
 6. If runtime or screenshot verification is unavailable, require Cursor to report the exact command, error, and verification state instead of claiming visual validation.
 7. After Cursor exits, review `cursor-result.md`, `delegation-repository-state.json`, the baseline and after Git snapshots, the delegated worktree diff, and the reported verification evidence. Re-run relevant verification and repository analysis before accepting the change. Confirm that any visual changes preserve bindings, commands, keyboard behavior, accessibility, and workflow states.
+   - If Cursor exits with a nonzero code or the result is otherwise incomplete, Codex must take over and classify the artifact as **repair/integrate**, **abandon**, or **pending review**. Codex may edit the delegated worktree only after Cursor has stopped.
+   - **Repair/integrate**: fix issues in the delegated worktree, then run the finalizer when review passes.
+   - **Abandon**: when changes must be discarded explicitly, use the audited abandon command after Codex review. It records status/diff metadata, removes only the delegated worktree with `git worktree remove --force`, leaves primary unchanged, and writes `integration-result.json` with status `Abandoned`.
+   - **Pending review**: leave the artifact and worktree untouched when the outcome is unclear. Unresolved artifacts emit `[Cursor][PENDING_REVIEW]` during later delegations and are never deleted by age-based cleanup alone.
 8. After Codex review passes, integrate only the approved paths with the finalizer. Cursor must not commit or push:
 
 ```powershell
@@ -89,6 +93,17 @@ Do not rely on adjectives such as “modern” or “いい感じ” alone. Refe
 ```
 
 The finalizer checks the primary workspace, conflicts, allowed paths, diff whitespace errors, stages only approved paths, creates a local checkpoint commit, records its SHA, cherry-picks it into the primary workspace, verifies cleanliness, and removes the delegated worktree only after successful integration. On review failure or integration conflict, it preserves the artifact and worktree. The local checkpoint is never pushed by this workflow; publish through a GitHub PR and squash/merge there if one public commit is desired.
+
+To explicitly abandon a failed delegated worktree after Codex review:
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Abandon-CursorDelegation.ps1" `
+  -ArtifactPath "$env:USERPROFILE\.codex\delegations\<task-id>" `
+  -Reason 'codex delegation: <why abandoned>' `
+  -ApproveDiscard
+```
+
+The abandon script validates Git repository kind, distinct primary/delegated paths, artifact-owned worktree location, and Git worktree registration. It writes audit metadata (`abandon-audit.json`, status, diff stat, reason, timestamp, worktree path) without archiving file contents, removes the delegated worktree with `git worktree remove --force`, does not prune or mutate primary history, and records `integration-result.json` with status `Abandoned`. Missing or inconsistent worktree registration fails with an actionable diagnostic and retains the artifact.
 9. `-IdleTimeoutSeconds` defaults to 180 seconds. Until the first valid Cursor stdout/stderr output, the effective startup timeout is twice the configured value; afterward the configured value applies. A timeout is recorded as `StartupTimeout` or `Stalled` in `cursor-result.md`, and the worktree/artifact are retained.
 10. For an incomplete result, create a new bounded Brief or correction request and delegate again. Keep all passes sequential.
 
@@ -104,7 +119,7 @@ Run the bundled script from the Skill directory:
   -BriefPath "$env:USERPROFILE\.codex\delegations\<task-id>\implementation-brief.md"
 ```
 
-`-PlanPath` remains a compatibility alias for `-BriefPath`. The script defaults to `composer-2.5`, creates a unique artifact directory, and deletes only artifact directories older than seven days. Use `-VerboseEvents` to include completed tool events. `-Mode plan` and `-Mode ask` are read-only Cursor modes intended for validation or investigation. Use `-Model "<available-model-id>"` only after `-ListModels` has confirmed the model. Use `-UseWorktree` only when the repository setup supports an isolated Cursor worktree.
+`-PlanPath` remains a compatibility alias for `-BriefPath`. The script defaults to `composer-2.5`, creates a unique artifact directory, and applies lifecycle-aware cleanup: resolved artifacts older than seven days are deleted only when their delegated worktree is gone; unresolved failed delegations are retained and reported as `[Cursor][PENDING_REVIEW]`. Use `-VerboseEvents` to include completed tool events. `-Mode plan` and `-Mode ask` are read-only Cursor modes intended for validation or investigation. Use `-Model "<available-model-id>"` only after `-ListModels` has confirmed the model. Use `-UseWorktree` only when the repository setup supports an isolated Cursor worktree.
 
 Use `-ProgressTestMode` only for automated verification of the viewer. It does not change Cursor's `-Mode`: after a terminal Cursor event, the viewer shows the result for two seconds, closes itself, and the CLI waits up to ten seconds for that close. A successful Cursor run returns `0` only when the viewer close is confirmed; an unconfirmed viewer close returns `70`. Cursor failures retain their own nonzero exit code. The artifact directory contains `progress-test-result.json` with both outcomes.
 
@@ -120,6 +135,9 @@ git-status-before.txt
 git-status-after.txt
 git-diff-before.stat.txt
 git-diff-after.stat.txt
+delegation-repository-state.json
+integration-result.json (only after integration, conflict, or explicit abandon)
+abandon-audit.json (only after explicit abandon)
 progress-test-result.json (only with -ProgressTestMode)
 ```
 
