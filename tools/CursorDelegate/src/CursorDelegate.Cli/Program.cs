@@ -78,7 +78,11 @@ public static class Program
             lastProgressAt = progressEvent.TimestampUtc;
             lastProgressEvent = $"{phase}: {summary}";
             terminalSent |= isTerminal;
-            if (isTerminal) { terminalKind = kind; }
+            if (isTerminal)
+            {
+                terminalKind = kind;
+                publisher.PublishAssistantText(new AssistantTextUpdate(string.Empty, true));
+            }
             Console.WriteLine(ToConsoleLine(progressEvent));
         }
 
@@ -108,7 +112,7 @@ public static class Program
             await File.WriteAllTextAsync(Path.Combine(artifactPath, "cursor-command.txt"), commandLine, new UTF8Encoding(false)).ConfigureAwait(false);
 
             Emit(ProgressKind.Start, "開始", "Cursor実装委譲を開始しました", options.Model, false);
-            var cursorRun = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit, options.IdleTimeoutSeconds, controlListener.ExitToken).ConfigureAwait(false);
+            var cursorRun = await RunCursorAsync(invocation, cursorArguments, artifactPath, state, options.VerboseEvents, Emit, options.IdleTimeoutSeconds, controlListener.ExitToken, publisher).ConfigureAwait(false);
             cursorExitCode = cursorRun.ExitCode;
             timeoutDecision = cursorRun.TimeoutDecision;
             cancelledFromTray = controlListener.ExitRequested;
@@ -202,7 +206,8 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
         bool verboseEvents,
         Action<ProgressKind, string, string, string?, bool> emit,
         int idleTimeoutSeconds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ProgressPipePublisher publisher)
     {
         var startInfo = CreateStartInfo(invocation, cursorArguments);
         using var process = new Process { StartInfo = startInfo };
@@ -231,6 +236,11 @@ At the end, report in Japanese using these headings: Changed Files, Commands and
             if (!string.IsNullOrWhiteSpace(line)) { timeoutTracker.ObserveOutput(DateTimeOffset.UtcNow); }
             await rawWriter.WriteLineAsync(line).ConfigureAwait(false);
             await rawWriter.FlushAsync().ConfigureAwait(false);
+            var assistantChunk = CursorEventFormatter.TryExtractAssistantTextChunk(line);
+            if (assistantChunk is not null)
+            {
+                publisher.PublishAssistantText(new AssistantTextUpdate(assistantChunk, false));
+            }
             foreach (var item in CursorEventFormatter.ParseStdout(line, state, verboseEvents))
             {
                 emit(item.Kind, item.Phase, item.Summary, item.Detail, item.IsTerminal);

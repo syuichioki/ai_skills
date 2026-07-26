@@ -33,18 +33,24 @@ public sealed record ProgressEvent(
     string? Detail,
     bool IsTerminal);
 
+/// <summary>アシスタント本文の増分更新です。</summary>
+public sealed record AssistantTextUpdate(string Text, bool IsFinal);
+
 /// <summary>遅れて接続したビューアを現在状態へ追随させるスナップショットです。</summary>
 public sealed record ProgressSnapshot(
     ProgressEvent? Current,
     int ReadCount,
     int ChangedCount,
-    IReadOnlyList<ProgressEvent> RecentEvents);
+    IReadOnlyList<ProgressEvent> RecentEvents,
+    string AssistantText = "",
+    bool AssistantTextCompleted = false);
 
 /// <summary>Named Pipeで送受信する進捗メッセージです。</summary>
 public sealed record ProgressWireMessage(
     string MessageType,
     ProgressEvent? Event,
-    ProgressSnapshot? Snapshot);
+    ProgressSnapshot? Snapshot,
+    AssistantTextUpdate? AssistantText = null);
 
 /// <summary>進捗プロトコルのJSON設定を一元管理します。</summary>
 public static class ProgressProtocol

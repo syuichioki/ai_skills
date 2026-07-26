@@ -51,6 +51,33 @@ public static class CursorEventFormatter
         }
     }
 
+    /// <summary>assistant行からその行の本文チャンクをそのまま取り出します。</summary>
+    public static string? TryExtractAssistantTextChunk(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (GetString(root, "type") != "assistant")
+            {
+                return null;
+            }
+
+            if (!root.TryGetProperty("message", out var message) || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            return string.Concat(content.EnumerateArray()
+                .Where(item => item.TryGetProperty("text", out _))
+                .Select(item => GetString(item, "text")));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>標準エラーの1行を警告進捗へ変換します。</summary>
     public static (ProgressKind Kind, string Phase, string Summary, string? Detail, bool IsTerminal) ParseStderr(string line) =>
         (ProgressKind.Warning, "標準エラー", "Cursor標準エラー", line, false);

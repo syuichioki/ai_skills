@@ -64,4 +64,38 @@ public sealed class CursorEventFormatterTests
         Assert.Empty(CursorEventFormatter.ParseStdout("{\"type\":\"future_event\"}", state, false));
         Assert.Equal(ProgressKind.Tool, Assert.Single(CursorEventFormatter.ParseStdout("{\"type\":\"future_event\"}", state, true)).Kind);
     }
+
+    /// <summary>assistant行から日本語チャンクをそのまま取り出します。</summary>
+    [Fact]
+    public void TryExtractAssistantTextChunk_PreservesJapaneseText()
+    {
+        var chunk = CursorEventFormatter.TryExtractAssistantTextChunk("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"実\"}]}}");
+
+        Assert.Equal("実", chunk);
+    }
+
+    /// <summary>assistant行から空白をそのまま取り出します。</summary>
+    [Fact]
+    public void TryExtractAssistantTextChunk_PreservesWhitespace()
+    {
+        var chunk = CursorEventFormatter.TryExtractAssistantTextChunk("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"  hello  \"}]}}");
+
+        Assert.Equal("  hello  ", chunk);
+    }
+
+    /// <summary>assistant行から改行をそのまま取り出します。</summary>
+    [Fact]
+    public void TryExtractAssistantTextChunk_PreservesNewlines()
+    {
+        var chunk = CursorEventFormatter.TryExtractAssistantTextChunk("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"line1\\nline2\"}]}}");
+
+        Assert.Equal("line1\nline2", chunk);
+    }
+
+    /// <summary>assistant以外の行はチャンクを返しません。</summary>
+    [Fact]
+    public void TryExtractAssistantTextChunk_ReturnsNullForNonAssistant()
+    {
+        Assert.Null(CursorEventFormatter.TryExtractAssistantTextChunk("{\"type\":\"thinking\",\"text\":\"internal\"}"));
+    }
 }

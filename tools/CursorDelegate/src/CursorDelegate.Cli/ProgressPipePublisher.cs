@@ -9,7 +9,7 @@ namespace CursorDelegate.Cli;
 /// <summary>CLIの進捗を任意接続のWPFビューアへ一方向に配信します。</summary>
 public sealed class ProgressPipePublisher : IAsyncDisposable
 {
-    private readonly Channel<ProgressEvent> _events = Channel.CreateUnbounded<ProgressEvent>();
+    private readonly Channel<QueuedMessage> _messages = Channel.CreateUnbounded<QueuedMessage>();
     private readonly CancellationTokenSource _cancellation = new();
     private readonly List<ProgressEvent> _history = [];
     private readonly object _gate = new();
@@ -17,6 +17,9 @@ public sealed class ProgressPipePublisher : IAsyncDisposable
     private ProgressEvent? _current;
     private int _readCount;
     private int _changedCount;
+    private string _assistantText = string.Empty;
+    private bool _assistantTextCompleted;
+    private long _stateVersion;
 
     /// <summary>新しいNamed Pipeサーバーを開始します。</summary>
     public ProgressPipePublisher(string pipeName)
@@ -47,14 +50,28 @@ public sealed class ProgressPipePublisher : IAsyncDisposable
             {
                 _history.RemoveAt(0);
             }
+            _messages.Writer.TryWrite(new QueuedMessage(++_stateVersion, new ProgressWireMessage("event", progressEvent, null)));
         }
-        _events.Writer.TryWrite(progressEvent);
+    }
+
+    /// <summary>アシスタント本文の増分を記録し、接続済みビューアへ非同期配信します。</summary>
+    public void PublishAssistantText(AssistantTextUpdate update)
+    {
+        lock (_gate)
+        {
+            _assistantText += update.Text;
+            if (update.IsFinal)
+            {
+                _assistantTextCompleted = true;
+            }
+            _messages.Writer.TryWrite(new QueuedMessage(++_stateVersion, new ProgressWireMessage("assistantText", null, null, update)));
+        }
     }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        _events.Writer.TryComplete();
+        _messages.Writer.TryComplete();
         _cancellation.Cancel();
         try
         {
@@ -76,12 +93,15 @@ public sealed class ProgressPipePublisher : IAsyncDisposable
             {
                 await server.WaitForConnectionAsync(_cancellation.Token).ConfigureAwait(false);
                 await using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                await WriteWireMessageAsync(writer, new ProgressWireMessage("snapshot", null, CreateSnapshot())).ConfigureAwait(false);
-                while (await _events.Reader.WaitToReadAsync(_cancellation.Token).ConfigureAwait(false))
+                var snapshot = CreateSnapshot(out var snapshotVersion);
+                await WriteWireMessageAsync(writer, new ProgressWireMessage("snapshot", null, snapshot)).ConfigureAwait(false);
+                while (await _messages.Reader.WaitToReadAsync(_cancellation.Token).ConfigureAwait(false))
                 {
-                    while (_events.Reader.TryRead(out var progressEvent))
+                    while (_messages.Reader.TryRead(out var queuedMessage))
                     {
-                        await WriteWireMessageAsync(writer, new ProgressWireMessage("event", progressEvent, null)).ConfigureAwait(false);
+                        // snapshotに含まれる過去の更新は再送せず、snapshot後の更新だけ送ります。
+                        if (queuedMessage.Version <= snapshotVersion) { continue; }
+                        await WriteWireMessageAsync(writer, queuedMessage.Message).ConfigureAwait(false);
                     }
                 }
                 return;
@@ -93,14 +113,17 @@ public sealed class ProgressPipePublisher : IAsyncDisposable
         }
     }
 
-    private ProgressSnapshot CreateSnapshot()
+    private ProgressSnapshot CreateSnapshot(out long version)
     {
         lock (_gate)
         {
-            return new ProgressSnapshot(_current, _readCount, _changedCount, _history.ToArray());
+            version = _stateVersion;
+            return new ProgressSnapshot(_current, _readCount, _changedCount, _history.ToArray(), _assistantText, _assistantTextCompleted);
         }
     }
 
     private static Task WriteWireMessageAsync(StreamWriter writer, ProgressWireMessage message) =>
         writer.WriteLineAsync(JsonSerializer.Serialize(message, ProgressProtocol.JsonOptions));
+
+    private sealed record QueuedMessage(long Version, ProgressWireMessage Message);
 }

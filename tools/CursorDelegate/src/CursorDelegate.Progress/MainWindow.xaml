@@ -4,6 +4,13 @@
         Title="Cursor Implementation Agent" Width="340" Height="142"
         WindowStyle="ToolWindow" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         Loaded="Window_Loaded" Closing="Window_Closing" Closed="Window_Closed">
+    <Window.Resources>
+        <Storyboard x:Key="CompletionBlinkStoryboard" Completed="CompletionBlinkStoryboard_Completed">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             From="1" To="0.35" Duration="0:0:0.25"
+                             AutoReverse="True" RepeatBehavior="3x" />
+        </Storyboard>
+    </Window.Resources>
     <Border Background="#1E1E1E" Padding="12" MouseLeftButtonUp="ProgressBody_MouseLeftButtonUp">
         <Grid>
             <Grid x:Name="CompactPanel">
@@ -17,8 +24,9 @@
                     <TextBlock Text="{Binding Status}" Foreground="#7FDBCA" HorizontalAlignment="Right" />
                 </DockPanel>
                 <StackPanel Grid.Row="1" Margin="0,10,0,4">
-                    <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Detail}" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding AssistantPreviewText}" Foreground="White" FontSize="16" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="44" />
+                    <TextBlock Text="{Binding CurrentSummary}" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <DockPanel Grid.Row="2">
                     <TextBlock Text="{Binding Counts}" Foreground="#9A9A9A" />
@@ -42,16 +50,65 @@
                 <Border Grid.Row="1" Margin="0,14,0,10" Padding="14" Background="#2A2A2A" CornerRadius="4">
                     <StackPanel>
                         <TextBlock Text="現在の作業" Foreground="#AAAAAA" />
-                        <TextBlock Text="{Binding CurrentWork}" Foreground="White" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding Detail}" Foreground="#C8C8C8" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+                            <TextBlock x:Name="AssistantDisplayTextBlock"
+                                       Text="{Binding AssistantDisplayText}"
+                                       Foreground="White" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                        <TextBlock Text="{Binding CurrentSummary}" Foreground="#C8C8C8" TextWrapping="Wrap" Margin="0,8,0,0" />
+                        <TextBlock Text="{Binding Detail}" Foreground="#C8C8C8" TextWrapping="Wrap" Margin="0,4,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Detail}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </StackPanel>
                 </Border>
                 <ListBox Grid.Row="2" ItemsSource="{Binding Timeline}" Background="#141414" Foreground="#E0E0E0" BorderBrush="#444444" />
-                <DockPanel Grid.Row="3" Margin="0,10,0,0">
-                    <TextBlock Text="{Binding Counts}" Foreground="#9A9A9A" />
-                    <TextBlock Text="{Binding Elapsed}" Foreground="#9A9A9A" HorizontalAlignment="Right" Margin="0,0,12,0" />
-                    <Button Content="成果物を開く" Click="OpenArtifactButton_Click" Padding="10,3" HorizontalAlignment="Right" />
-                </DockPanel>
+                <Grid Grid.Row="3" Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding Counts}" Foreground="#9A9A9A" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Elapsed}" Foreground="#9A9A9A" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Button x:Name="OpenArtifactButton" Grid.Column="3" Content="成果物を開く" Click="OpenArtifactButton_Click"
+                            Padding="10,3" HorizontalAlignment="Right">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowCopyButton}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button x:Name="CopyButton" Grid.Column="3" Content="コピー" Click="CopyButton_Click"
+                            Padding="10,3" HorizontalAlignment="Right"
+                            ToolTip="アシスタントの最終報告をクリップボードにコピーします"
+                            AutomationProperties.Name="アシスタント報告をコピー">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowCopyButton}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
             </Grid>
         </Grid>
     </Border>

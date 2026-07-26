@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using CursorDelegate.Shared;
 
@@ -81,6 +82,21 @@ public partial class MainWindow : Window
             Process.Start(new ProcessStartInfo("explorer.exe", _options.ArtifactPath) { UseShellExecute = true });
         }
     }
+
+    private void CopyButton_Click(object sender, RoutedEventArgs eventArgs)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(_viewModel.AssistantText);
+        }
+        catch (Exception exception)
+        {
+            _viewModel.SetStatusMessage($"クリップボードにコピーできませんでした: {exception.Message}");
+        }
+    }
+
+    private void CompletionBlinkStoryboard_Completed(object? sender, EventArgs eventArgs) =>
+        _viewModel.ClearCompletionBlinking();
 
     private void ExpandWindow()
     {
@@ -197,6 +213,14 @@ public partial class MainWindow : Window
         {
             _viewModel.ApplyEvent(message.Event);
         }
+        else if (message.MessageType == "assistantText" && message.AssistantText is not null)
+        {
+            _viewModel.ApplyAssistantText(message.AssistantText);
+            if (message.AssistantText.IsFinal && _viewModel.HasAssistantText)
+            {
+                BeginCompletionBlink();
+            }
+        }
         if (_viewModel.IsTerminal && _options.AutoCloseSeconds is not null && !_closeScheduled)
         {
             _closeScheduled = true;
@@ -204,5 +228,17 @@ public partial class MainWindow : Window
             closeTimer.Tick += (_, _) => { closeTimer.Stop(); RequestForceShutdown(); };
             closeTimer.Start();
         }
+    }
+
+    private void BeginCompletionBlink()
+    {
+        if (Resources["CompletionBlinkStoryboard"] is not Storyboard storyboard)
+        {
+            return;
+        }
+
+        storyboard = storyboard.Clone();
+        storyboard.Completed += CompletionBlinkStoryboard_Completed;
+        storyboard.Begin(AssistantDisplayTextBlock);
     }
 }

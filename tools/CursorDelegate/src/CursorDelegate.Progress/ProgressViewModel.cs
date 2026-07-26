@@ -8,11 +8,20 @@ namespace CursorDelegate.Progress;
 /// <summary>小型・詳細表示で共有する進捗状態を保持します。</summary>
 public sealed class ProgressViewModel : INotifyPropertyChanged
 {
+    private const int PreviewMaxLength = 160;
+    private const string WaitingForAssistantText = "Cursorの説明を待っています";
+
     private string _status = "接続待ち";
-    private string _currentWork = "CLIからの進捗を待っています";
+    private string _currentSummary = string.Empty;
     private string _detail = string.Empty;
     private string _elapsed = "00:00";
     private string _counts = "読取 0 / 変更 0";
+    private string _assistantText = string.Empty;
+    private string _assistantDisplayText = WaitingForAssistantText;
+    private string _assistantPreviewText = WaitingForAssistantText;
+    private bool _hasAssistantText;
+    private bool _assistantTextCompleted;
+    private bool _isCompletionBlinking;
     private bool _isTerminal;
     private int _readCount;
     private int _changedCount;
@@ -24,8 +33,8 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     /// <summary>実行状態です。</summary>
     public string Status { get => _status; private set => SetField(ref _status, value); }
 
-    /// <summary>最も大きく表示する現在の作業です。</summary>
-    public string CurrentWork { get => _currentWork; private set => SetField(ref _currentWork, value); }
+    /// <summary>最新イベントの要約です。</summary>
+    public string CurrentSummary { get => _currentSummary; private set => SetField(ref _currentSummary, value); }
 
     /// <summary>現在作業の補足です。</summary>
     public string Detail { get => _detail; private set => SetField(ref _detail, value); }
@@ -35,6 +44,27 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
 
     /// <summary>読取・変更数の要約です。</summary>
     public string Counts { get => _counts; private set => SetField(ref _counts, value); }
+
+    /// <summary>蓄積されたアシスタント本文です。</summary>
+    public string AssistantText { get => _assistantText; private set => SetField(ref _assistantText, value); }
+
+    /// <summary>詳細表示用のアシスタント本文です。</summary>
+    public string AssistantDisplayText { get => _assistantDisplayText; private set => SetField(ref _assistantDisplayText, value); }
+
+    /// <summary>小型表示用のアシスタント本文プレビューです。</summary>
+    public string AssistantPreviewText { get => _assistantPreviewText; private set => SetField(ref _assistantPreviewText, value); }
+
+    /// <summary>蓄積されたアシスタント本文が存在するかどうかです。</summary>
+    public bool HasAssistantText { get => _hasAssistantText; private set => SetField(ref _hasAssistantText, value); }
+
+    /// <summary>最終アシスタント本文を受信したかどうかです。</summary>
+    public bool AssistantTextCompleted { get => _assistantTextCompleted; private set => SetField(ref _assistantTextCompleted, value); }
+
+    /// <summary>完了時の点滅を表示するかどうかです。</summary>
+    public bool IsCompletionBlinking { get => _isCompletionBlinking; private set => SetField(ref _isCompletionBlinking, value); }
+
+    /// <summary>コピーボタンを表示するかどうかです。</summary>
+    public bool ShowCopyButton => AssistantTextCompleted && HasAssistantText;
 
     /// <summary>終端状態を受信したかどうかです。</summary>
     public bool IsTerminal { get => _isTerminal; private set => SetField(ref _isTerminal, value); }
@@ -49,6 +79,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         _seenSequences.Clear();
         foreach (var progressEvent in snapshot.RecentEvents) { ApplyEvent(progressEvent); }
         if (snapshot.Current is not null) { ApplyEvent(snapshot.Current); }
+        ApplyAssistantState(snapshot.AssistantText, snapshot.AssistantTextCompleted);
         UpdateCounts();
     }
 
@@ -59,7 +90,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (progressEvent.Kind == ProgressKind.Read) { _readCount++; }
         if (progressEvent.Kind is ProgressKind.Edit or ProgressKind.Write) { _changedCount++; }
         Status = progressEvent.Phase;
-        CurrentWork = progressEvent.Summary;
+        CurrentSummary = progressEvent.Summary;
         Detail = progressEvent.Detail ?? string.Empty;
         IsTerminal |= progressEvent.IsTerminal;
         Timeline.Insert(0, $"{progressEvent.TimestampUtc.ToLocalTime():HH:mm:ss}  {progressEvent.Phase}  {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : " — " + progressEvent.Detail)}");
@@ -67,8 +98,52 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         UpdateCounts();
     }
 
+    /// <summary>アシスタント本文の増分を画面へ反映します。</summary>
+    public void ApplyAssistantText(AssistantTextUpdate update)
+    {
+        if (!string.IsNullOrEmpty(update.Text))
+        {
+            AssistantText += update.Text;
+        }
+
+        if (update.IsFinal)
+        {
+            AssistantTextCompleted = true;
+            IsCompletionBlinking = true;
+        }
+
+        UpdateAssistantPresentation();
+    }
+
     /// <summary>経過時間を更新します。</summary>
     public void UpdateElapsed(TimeSpan elapsed) => Elapsed = elapsed.ToString(@"mm\:ss");
+
+    /// <summary>クリップボード失敗などの状態メッセージを表示します。</summary>
+    public void SetStatusMessage(string message) => Status = message;
+
+    /// <summary>完了点滅を終了します。</summary>
+    public void ClearCompletionBlinking() => IsCompletionBlinking = false;
+
+    private void ApplyAssistantState(string assistantText, bool assistantTextCompleted)
+    {
+        AssistantText = assistantText;
+        AssistantTextCompleted = assistantTextCompleted;
+        IsCompletionBlinking = false;
+        UpdateAssistantPresentation();
+    }
+
+    private void UpdateAssistantPresentation()
+    {
+        HasAssistantText = !string.IsNullOrEmpty(AssistantText);
+        AssistantDisplayText = HasAssistantText ? AssistantText : WaitingForAssistantText;
+        AssistantPreviewText = HasAssistantText ? BuildPreview(AssistantText) : WaitingForAssistantText;
+        OnPropertyChanged(nameof(ShowCopyButton));
+    }
+
+    private static string BuildPreview(string assistantText) =>
+        assistantText.Length <= PreviewMaxLength
+            ? assistantText
+            : assistantText[^PreviewMaxLength..];
 
     private void UpdateCounts() => Counts = $"読取 {_readCount} / 変更 {_changedCount}";
 
@@ -80,5 +155,12 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (EqualityComparer<T>.Default.Equals(field, value)) { return; }
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        if (propertyName is nameof(AssistantTextCompleted) or nameof(HasAssistantText))
+        {
+            OnPropertyChanged(nameof(ShowCopyButton));
+        }
     }
+
+    private void OnPropertyChanged(string propertyName) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
