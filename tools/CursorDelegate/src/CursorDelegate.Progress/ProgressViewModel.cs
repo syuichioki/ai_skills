@@ -16,6 +16,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     private bool _isTerminal;
     private int _readCount;
     private int _changedCount;
+    private ProgressEvent? _currentEvent;
     private readonly HashSet<long> _seenSequences = [];
 
     /// <summary>時系列表示する直近のイベントです。</summary>
@@ -47,6 +48,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         _changedCount = 0;
         Timeline.Clear();
         _seenSequences.Clear();
+        _currentEvent = null;
         foreach (var progressEvent in snapshot.RecentEvents) { ApplyEvent(progressEvent); }
         if (snapshot.Current is not null) { ApplyEvent(snapshot.Current); }
         UpdateCounts();
@@ -58,17 +60,23 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (!_seenSequences.Add(progressEvent.Sequence)) { return; }
         if (progressEvent.Kind == ProgressKind.Read) { _readCount++; }
         if (progressEvent.Kind is ProgressKind.Edit or ProgressKind.Write) { _changedCount++; }
+        if (_currentEvent is not null) { AddToTimeline(_currentEvent); }
+        _currentEvent = progressEvent;
         Status = progressEvent.Phase;
         CurrentWork = progressEvent.Summary;
         Detail = progressEvent.Detail ?? string.Empty;
         IsTerminal |= progressEvent.IsTerminal;
-        Timeline.Insert(0, $"{progressEvent.TimestampUtc.ToLocalTime():HH:mm:ss}  {progressEvent.Phase}  {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : " — " + progressEvent.Detail)}");
-        if (Timeline.Count > 200) { Timeline.RemoveAt(Timeline.Count - 1); }
         UpdateCounts();
     }
 
     /// <summary>経過時間を更新します。</summary>
     public void UpdateElapsed(TimeSpan elapsed) => Elapsed = elapsed.ToString(@"mm\:ss");
+
+    private void AddToTimeline(ProgressEvent progressEvent)
+    {
+        Timeline.Insert(0, $"{progressEvent.TimestampUtc.ToLocalTime():HH:mm:ss}  {progressEvent.Phase}  {progressEvent.Summary}{(string.IsNullOrWhiteSpace(progressEvent.Detail) ? string.Empty : " — " + progressEvent.Detail)}");
+        if (Timeline.Count > 200) { Timeline.RemoveAt(Timeline.Count - 1); }
+    }
 
     private void UpdateCounts() => Counts = $"読取 {_readCount} / 変更 {_changedCount}";
 
