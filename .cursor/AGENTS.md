@@ -125,6 +125,9 @@ Use Context7 when current, version-specific documentation for an external librar
 
 Use CodeGraph first when repository-wide structure, dependency relationships, callers, callees, symbol paths, or impact analysis need to be understood and the project is indexed.
 
+- From the repository root, check for `.codegraph` before relying on CodeGraph.
+- If `.codegraph` is missing, run `codegraph init` before using CodeGraph.
+- After substantive code edits, run `codegraph sync`.
 - Prefer it before broad multi-file searches for repository structure and call-flow questions.
 - Use Serena alongside it when symbol-level navigation or safe reference updates are needed.
 - If CodeGraph is unavailable, stale, or fails, fall back to Serena or scoped local search.

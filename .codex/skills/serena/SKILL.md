@@ -1,6 +1,6 @@
 ---
 name: serena
-description: Use Serena MCP for semantic code navigation, safe renames, and symbol-level edits. Initialize with serena project index when .serena is missing; activate the project at work start. Do not use for library docs (Context7) or huge log analysis (Context Mode).
+description: Use Serena MCP for semantic code navigation, safe renames, and symbol-level edits. Initialize with serena project create when .serena is missing; activate the project at work start. Do not use for library docs (Context7) or huge log analysis (Context Mode).
 ---
 
 # Serena operation guide
@@ -8,10 +8,11 @@ description: Use Serena MCP for semantic code navigation, safe renames, and symb
 ## Initialize and activate
 
 1. From the repository root, check for `.serena/project.yml`.
-2. If it is missing, run `serena project index` (or `serena project create --index`).
-3. When Serena is available, call `get_current_config` once for a new session.
-4. If the active project is `None`, call `activate_project` with the current workspace root.
-5. In delegated mode, perform these checks only when additional Serena investigation is required.
+2. If it is missing, run `serena project create --name <repository-folder-name> .` from the repository root, then index the project if needed.
+3. If the project configuration exists but is invalid (for example, it is missing `languages`), do not delete or rename it automatically; report the exact validation error and stop relying on Serena until the configuration is regenerated or repaired.
+4. When Serena is available, call `get_current_config` once for a new session.
+5. If the active project is `None`, call `activate_project` with the current workspace root.
+6. In delegated mode, perform these checks only when additional Serena investigation is required.
 
 ## Navigate symbols
 
