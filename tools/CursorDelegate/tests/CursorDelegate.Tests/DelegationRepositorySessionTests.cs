@@ -27,6 +27,9 @@ public sealed class DelegationRepositorySessionTests
 
         await session.WriteStateAsync(artifact);
         Assert.True(File.Exists(Path.Combine(artifact, "delegation-repository-state.json")));
+        var stateJson = await File.ReadAllTextAsync(Path.Combine(artifact, "delegation-repository-state.json"));
+        Assert.Contains("\"RepositoryKind\": \"Git\"", stateJson);
+        Assert.DoesNotContain("\"RepositoryKind\": 0", stateJson);
 
         await session.RemoveWorktreeAsync();
         Assert.False(Directory.Exists(session.EffectiveWorkspace));
