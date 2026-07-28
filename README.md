@@ -4,7 +4,7 @@ CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示す
 
 ## セットアップ
 
-Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委譲 CLI / WPF ビューア用）。次の同期スクリプトは、C# CLIとWPFビューアをRelease公開してから、カタログ上の**全パッケージ**（委譲・WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。MCP を入れたくない場合は後述の `Manage-Skills.ps1` で個別選択するか、`-SkipBootstrap` を付けて前提導入だけ避けてください。
+Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委譲 CLI / WPF ビューア用）。次の同期スクリプトは、C# CLIとWPFビューアをRelease公開してから、カタログ上の**必須パッケージ**（委譲・WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。MCP や任意アドオンを選択的に導入したい場合は後述の `Manage-Skills.ps1` を使用し、`-SkipBootstrap` を付けると前提導入も避けられます。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Copy-CodexSkills.ps1'
@@ -49,7 +49,17 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で、MCP JSON/TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
 
-利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
+利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、任意導入のWPF視覚確認アドオン、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
+
+WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にインデント表示されます。アドオンを選択すると対応する`wpf-polish`も導入計画へ自動的に含まれますが、`wpf-polish`だけを選択してもアドオンは導入されません。通常の全体同期では任意項目として除外されます。
+
+```powershell
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId codex.wpf-polish.visual-check
+
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId cursor.wpf-polish.visual-check
+```
 
 ## MCP 開発ツール（素の Windows 向け）
 

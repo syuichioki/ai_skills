@@ -29,6 +29,40 @@ function Import-SkillCatalogDataFile {
     }
 }
 
+function Get-SkillPackageRequires {
+    param([Parameter(Mandatory)]$Package)
+    if ($Package -is [System.Collections.IDictionary]) {
+        if (-not $Package.Contains('RequiresPackages')) { return @() }
+        return @($Package['RequiresPackages'] | ForEach-Object { [string]$_ })
+    }
+
+    $property = $Package.PSObject.Properties['RequiresPackages']
+    if ($null -eq $property) { return @() }
+    return @($property.Value | ForEach-Object { [string]$_ })
+}
+
+function Get-SkillPackageParentId {
+    param([Parameter(Mandatory)]$Package)
+    if ($Package -is [System.Collections.IDictionary]) {
+        if (-not $Package.Contains('ParentPackageId')) { return $null }
+        return [string]$Package['ParentPackageId']
+    }
+
+    $property = $Package.PSObject.Properties['ParentPackageId']
+    if ($null -eq $property) { return $null }
+    return [string]$property.Value
+}
+
+function Test-SkillPackageOptional {
+    param([Parameter(Mandatory)]$Package)
+    if ($Package -is [System.Collections.IDictionary]) {
+        return $Package.Contains('Optional') -and [bool]$Package['Optional']
+    }
+
+    $property = $Package.PSObject.Properties['Optional']
+    return $null -ne $property -and [bool]$property.Value
+}
+
 function Get-SkillCatalogIndex {
     [CmdletBinding()]
     param(
@@ -60,6 +94,24 @@ function Get-SkillCatalogIndex {
             throw "Package '$($entry.Id)' has no component references."
         }
         $packageById[[string]$entry.Id] = $entry
+    }
+
+    foreach ($entry in $packageEntries) {
+        foreach ($requiredId in @(Get-SkillPackageRequires -Package $entry)) {
+            if (-not $packageById.ContainsKey($requiredId)) {
+                throw "Package '$($entry.Id)' requires unknown package '$requiredId'."
+            }
+        }
+
+        $parentId = Get-SkillPackageParentId -Package $entry
+        if (-not [string]::IsNullOrWhiteSpace($parentId)) {
+            if (-not $packageById.ContainsKey($parentId)) {
+                throw "Package '$($entry.Id)' has unknown parent package '$parentId'."
+            }
+            if (@(Get-SkillPackageRequires -Package $entry) -notcontains $parentId) {
+                throw "Package '$($entry.Id)' parent package '$parentId' is not listed in RequiresPackages."
+            }
+        }
     }
 
     foreach ($sharedEntry in $sharedFiles) {
@@ -203,6 +255,11 @@ function Get-SkillCatalogModel {
                 Tool = $indexEntry.Tool
                 Components = @($indexEntry.Components)
             }
+            if (Test-SkillPackageOptional -Package $indexEntry) { $package.Optional = $true }
+            $parentId = Get-SkillPackageParentId -Package $indexEntry
+            if (-not [string]::IsNullOrWhiteSpace($parentId)) { $package.ParentPackageId = $parentId }
+            $requires = @(Get-SkillPackageRequires -Package $indexEntry)
+            if ($requires.Count -gt 0) { $package.RequiresPackages = $requires }
         }
 
         $packages += $package
@@ -279,4 +336,39 @@ function Ensure-SkillCatalogPackageLoaded {
     }
     $Catalog.LoadedPackageIds = @($Catalog.LoadedPackageIds) + $PackageId
     return $definition.Package
+}
+
+function Get-SkillPackageInstallPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string[]]$PackageIds,
+        [Parameter(Mandatory)]$Catalog,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    $ordered = [Collections.Generic.List[string]]::new()
+    $visiting = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+    function Add-SkillInstallPackage {
+        param([Parameter(Mandatory)][string]$PackageId)
+        if ($visited.Contains($PackageId)) { return }
+        if ($visiting.Contains($PackageId)) { throw "Package dependency cycle detected at '$PackageId'." }
+        if (-not $Catalog.PackageById.ContainsKey($PackageId)) { throw "Unknown Skill ID: $PackageId" }
+
+        [void]$visiting.Add($PackageId)
+        [void](Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $PackageId)
+        $package = $Catalog.PackageById[$PackageId]
+        foreach ($requiredId in @(Get-SkillPackageRequires -Package $package)) {
+            Add-SkillInstallPackage -PackageId $requiredId
+        }
+        [void]$visiting.Remove($PackageId)
+        [void]$visited.Add($PackageId)
+        $ordered.Add($PackageId)
+    }
+
+    foreach ($packageId in @($PackageIds)) {
+        Add-SkillInstallPackage -PackageId $packageId
+    }
+    return $ordered.ToArray()
 }

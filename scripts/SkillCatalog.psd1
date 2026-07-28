@@ -26,6 +26,16 @@
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-polish', 'component.codex.wpf-guidance')
         }
         @{
+            Id = 'codex.wpf-polish.visual-check'
+            File = 'Catalog/Packages/codex.wpf-polish.visual-check.psd1'
+            DisplayName = 'WPF visual verification addon'
+            Tool = 'Codex'
+            Optional = $true
+            ParentPackageId = 'codex.wpf-polish'
+            RequiresPackages = @('codex.wpf-polish')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-visual-check', 'component.codex.wpf-polish-addon-guidance')
+        }
+        @{
             Id = 'cursor.wpf-app-design'
             File = 'Catalog/Packages/cursor.wpf-app-design.psd1'
             DisplayName = 'Cursor: wpf-app-design'
@@ -38,6 +48,16 @@
             DisplayName = 'Cursor: wpf-polish'
             Tool = 'Cursor'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-polish', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
+        }
+        @{
+            Id = 'cursor.wpf-polish.visual-check'
+            File = 'Catalog/Packages/cursor.wpf-polish.visual-check.psd1'
+            DisplayName = 'WPF visual verification addon'
+            Tool = 'Cursor'
+            Optional = $true
+            ParentPackageId = 'cursor.wpf-polish'
+            RequiresPackages = @('cursor.wpf-polish')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-visual-check', 'component.cursor.wpf-polish-addon-guidance')
         }
         @{
             Id = 'mcp.serena'

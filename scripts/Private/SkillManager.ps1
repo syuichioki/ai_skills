@@ -176,6 +176,117 @@ function Get-SelectedComponentIds {
     return @($seen.Keys)
 }
 
+function Get-SkillPackageDescendantIds {
+    param([Parameter(Mandatory)][string]$PackageId, [Parameter(Mandatory)]$Rows)
+    $result = [Collections.Generic.List[string]]::new()
+    foreach ($row in @($Rows)) {
+        if ((Get-SkillPackageParentId -Package $row.Package) -eq $PackageId) {
+            $result.Add([string]$row.Package.Id)
+            foreach ($descendantId in @(Get-SkillPackageDescendantIds -PackageId $row.Package.Id -Rows $Rows)) {
+                $result.Add($descendantId)
+            }
+        }
+    }
+    return $result.ToArray()
+}
+
+function Set-SkillPackageSelection {
+    param(
+        [Parameter(Mandatory)]$Rows,
+        [Parameter(Mandatory)][int]$Cursor,
+        [Parameter(Mandatory)]$Selected,
+        [Parameter(Mandatory)][bool]$Select
+    )
+
+    $row = $Rows[$Cursor]
+    $packageId = [string]$row.Package.Id
+    if ($Select) {
+        $current = $row
+        while ($null -ne $current) {
+            [void]$Selected.Add([string]$current.Package.Id)
+            $parentId = Get-SkillPackageParentId -Package $current.Package
+            if ([string]::IsNullOrWhiteSpace($parentId)) { break }
+            $current = @($Rows | Where-Object { [string]$_.Package.Id -eq $parentId }) | Select-Object -First 1
+            if ($null -eq $current) { throw "Package '$packageId' references missing parent '$parentId'." }
+        }
+        return [pscustomobject]@{ Message = $null }
+    }
+
+    [void]$Selected.Remove($packageId)
+    $removedChildren = @(Get-SkillPackageDescendantIds -PackageId $packageId -Rows $Rows)
+    foreach ($childId in $removedChildren) { [void]$Selected.Remove($childId) }
+    $message = if ($removedChildren.Count -gt 0) {
+        "Deselected dependent add-on(s): $($removedChildren -join ', ')"
+    }
+    else { $null }
+    return [pscustomobject]@{ Message = $message }
+}
+
+function Get-SkillPackageUninstallPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string[]]$PackageIds,
+        [Parameter(Mandatory)]$Catalog,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$DestinationRoot
+    )
+
+    $selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($packageId in @($PackageIds)) {
+        if (-not $Catalog.PackageById.ContainsKey($packageId)) { throw "Unknown Skill ID: $packageId" }
+        [void]$selected.Add($packageId)
+    }
+
+    foreach ($package in @($Catalog.Packages)) {
+        $packageId = [string]$package.Id
+        if ($selected.Contains($packageId)) { continue }
+        $requires = @(Get-SkillPackageRequires -Package $package)
+        $blockingParent = @($PackageIds | Where-Object { $requires -contains $_ }) | Select-Object -First 1
+        if ($null -eq $blockingParent) { continue }
+
+        [void](Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $packageId)
+        $state = Get-SkillPackageState -Package $Catalog.PackageById[$packageId] -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot
+        if ($state.State -ne 'NotInstalled') {
+            throw "Cannot uninstall '$blockingParent' because '$packageId' is still installed ($($state.State)). Uninstall the dependent package first."
+        }
+    }
+
+    $ordered = [Collections.Generic.List[string]]::new()
+    $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    function Add-SkillUninstallPackage {
+        param([Parameter(Mandatory)][string]$PackageId)
+        if ($visited.Contains($PackageId)) { return }
+        foreach ($dependentId in @($PackageIds)) {
+            if ($dependentId -eq $PackageId) { continue }
+            $dependent = $Catalog.PackageById[$dependentId]
+            if (@(Get-SkillPackageRequires -Package $dependent) -contains $PackageId) {
+                Add-SkillUninstallPackage -PackageId $dependentId
+            }
+        }
+        [void]$visited.Add($PackageId)
+        $ordered.Add($PackageId)
+    }
+
+    foreach ($packageId in @($PackageIds)) { Add-SkillUninstallPackage -PackageId $packageId }
+    return $ordered.ToArray()
+}
+
+function Resolve-SkillPackageOperationPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Install', 'Reinstall', 'Uninstall')][string]$Action,
+        [Parameter(Mandatory)][string[]]$PackageIds,
+        [Parameter(Mandatory)]$Catalog,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$DestinationRoot
+    )
+
+    if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
+        return @(Get-SkillPackageInstallPlan -PackageIds $PackageIds -Catalog $Catalog -RepositoryRoot $RepositoryRoot)
+    }
+    return @(Get-SkillPackageUninstallPlan -PackageIds $PackageIds -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot)
+}
+
 function Backup-SkillPath {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$DestinationRoot, [Parameter(Mandatory)][string]$BackupRoot, [Parameter(Mandatory)][hashtable]$Context, [switch]$NoBackup)
     if ($NoBackup -or -not (Test-Path -LiteralPath $Path) -or $Context.ContainsKey($Path)) { return }
@@ -465,15 +576,16 @@ function Invoke-SkillManagerOperation {
         [switch]$NoBackup,
         [switch]$SkipBootstrap
     )
-    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -PackageIds $PackageIds
     $destinationRoot = [IO.Path]::GetFullPath($DestinationRoot)
+    $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -PackageIds $PackageIds
+    $operationPackageIds = @(Resolve-SkillPackageOperationPlan -Action $Action -PackageIds $PackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot)
 
     if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
-        Ensure-SkillPrerequisites -PackageIds $PackageIds -Catalog $catalog -SkipBootstrap:$SkipBootstrap
+        Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -SkipBootstrap:$SkipBootstrap
     }
 
     $packageStates = @()
-    foreach ($id in $PackageIds) {
+    foreach ($id in $operationPackageIds) {
         $package = $catalog.PackageById[$id]
         $packageStates += Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot
     }
@@ -573,7 +685,7 @@ function Invoke-SkillManagerOperation {
                 }
 
                 if ($Action -eq 'Uninstall') {
-                    $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $PackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot
+                    $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $operationPackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot
                     if ($shared) {
                         Write-Host "  keep shared dependency $($component.DisplayName)"
                         $processedComponentIds[$component.Id] = $true
@@ -632,9 +744,26 @@ function Invoke-SkillManagerOperation {
 
 function Get-SkillPackageRows {
     param([Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [string[]]$SelectedIds = @())
+    $statesById = @{}
     foreach ($package in @($Catalog.Packages)) {
         $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot
-        [pscustomobject]@{ Package = $package; State = $state.State; Selected = $SelectedIds -contains $package.Id }
+        $statesById[[string]$package.Id] = $state.State
+    }
+
+    foreach ($package in @($Catalog.Packages)) {
+        $parentId = Get-SkillPackageParentId -Package $package
+        $displayState = $statesById[[string]$package.Id]
+        if (-not [string]::IsNullOrWhiteSpace($parentId) -and $statesById[$parentId] -eq 'NotInstalled' -and $displayState -eq 'NotInstalled') {
+            $displayState = 'Requires parent'
+        }
+        [pscustomobject]@{
+            Package = $package
+            State = $statesById[[string]$package.Id]
+            DisplayState = $displayState
+            Selected = $SelectedIds -contains $package.Id
+            ParentPackageId = $parentId
+            Depth = if ([string]::IsNullOrWhiteSpace($parentId)) { 0 } else { 1 }
+        }
     }
 }
 
@@ -644,31 +773,42 @@ function Invoke-SkillManagerInteractive {
     $selected = [Collections.Generic.HashSet[string]]::new()
     $cursor = 0
     $action = $null
+    $selectionMessage = $null
     $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -SelectedIds @($selected))
     $renderer = New-SkillConsoleRenderer
     try {
-        Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -ClearScreen
+        Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -SelectionMessage $selectionMessage -ClearScreen
         while ($true) {
             $key = [Console]::ReadKey($true)
             switch ($key.Key) {
                 'UpArrow' { $cursor = [Math]::Max(0, $cursor - 1) }
                 'DownArrow' { $cursor = [Math]::Min($rows.Count - 1, $cursor + 1) }
-                'Spacebar' { if ($selected.Contains($rows[$cursor].Package.Id)) { [void]$selected.Remove($rows[$cursor].Package.Id) } else { [void]$selected.Add($rows[$cursor].Package.Id) } }
+                'Spacebar' {
+                    $selectionChange = Set-SkillPackageSelection -Rows $rows -Cursor $cursor -Selected $selected -Select (-not $selected.Contains($rows[$cursor].Package.Id))
+                    $selectionMessage = $selectionChange.Message
+                }
                 'I' { $action = 'Install' }
                 'R' { $action = 'Reinstall' }
                 'U' { $action = 'Uninstall' }
-                'Enter' { if ($selected.Count -eq 0) { [void]$selected.Add($rows[$cursor].Package.Id) }; $action = if ($action) { $action } else { 'Install' } }
+                'Enter' {
+                    if ($selected.Count -eq 0) {
+                        $selectionChange = Set-SkillPackageSelection -Rows $rows -Cursor $cursor -Selected $selected -Select $true
+                        $selectionMessage = $selectionChange.Message
+                    }
+                    $action = if ($action) { $action } else { 'Install' }
+                }
                 'Q' { return }
             }
 
             if ($key.Key -eq 'Enter' -and $null -ne $action) {
                 Stop-SkillConsoleRenderer -Renderer $renderer -Clear
                 $ids = @($selected)
+                $operationIds = @(Resolve-SkillPackageOperationPlan -Action $action -PackageIds $ids -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot)
                 Write-Host "Action: $action" -ForegroundColor Cyan
-                Write-Host ('Packages: ' + ($ids -join ', '))
-                Write-Host 'Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $ids -Catalog $catalog | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', ')
+                Write-Host ('Packages: ' + ($operationIds -join ', '))
+                Write-Host 'Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $operationIds -Catalog $catalog | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', ')
                 if ($action -eq 'Install' -or $action -eq 'Reinstall') {
-                    $selectedPrereqs = @(Get-SelectedPackagePrerequisites -PackageIds $ids -Catalog $catalog)
+                    $selectedPrereqs = @(Get-SelectedPackagePrerequisites -PackageIds $operationIds -Catalog $catalog)
                     if ($selectedPrereqs.Count -gt 0) {
                         $prereqPlan = @(Get-PrerequisiteInstallPlan -Prerequisites $selectedPrereqs)
                         if ($prereqPlan.Count -gt 0) {
@@ -686,13 +826,14 @@ function Invoke-SkillManagerInteractive {
                 else { Write-Host 'Canceled.' }
                 [void](Read-Host 'Press Enter to continue')
                 $action = $null
+                $selectionMessage = $null
                 $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -SelectedIds @($selected))
                 $renderer = New-SkillConsoleRenderer
-                Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -ClearScreen
+                Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -SelectionMessage $selectionMessage -ClearScreen
                 continue
             }
 
-            Update-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action
+            Update-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Selected $selected -Action $action -SelectionMessage $selectionMessage
         }
     }
     finally {

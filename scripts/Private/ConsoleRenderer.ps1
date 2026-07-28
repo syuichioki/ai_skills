@@ -58,7 +58,11 @@ function Get-SkillConsoleRowText {
 
     $mark = if ($Selected.Contains($Row.Package.Id)) { 'x' } else { ' ' }
     $prefix = if ($Index -eq $Cursor) { '>' } else { ' ' }
-    $text = "{0} [{1}] {2,-34} {3,-12} ({4})" -f $prefix, $mark, $Row.Package.DisplayName, $Row.State, $Row.Package.Tool
+    $depth = if ($Row.PSObject.Properties.Name -contains 'Depth') { [int]$Row.Depth } else { 0 }
+    $namePrefix = if ($depth -gt 0) { ('    ' * $depth) + '└─ ' } else { '' }
+    $displayName = $namePrefix + [string]$Row.Package.DisplayName
+    $displayState = if ($Row.PSObject.Properties.Name -contains 'DisplayState') { [string]$Row.DisplayState } else { [string]$Row.State }
+    $text = "{0} [{1}] {2,-34} {3,-12} ({4})" -f $prefix, $mark, $displayName, $displayState, $Row.Package.Tool
     $width = Get-SkillConsoleLineWidth
     if ($text.Length -gt $width) { return $text.Substring(0, $width) }
     return $text
@@ -69,9 +73,11 @@ function Get-SkillConsoleKeysText {
 }
 
 function Get-SkillConsolePendingText {
-    param([AllowNull()][string]$Action)
-    if ([string]::IsNullOrWhiteSpace($Action)) { return '' }
-    return "Pending action: $Action (press Enter to execute)"
+    param([AllowNull()][string]$Action, [AllowNull()][string]$SelectionMessage)
+    $parts = [Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($Action)) { $parts.Add("Pending action: $Action (press Enter to execute)") }
+    if (-not [string]::IsNullOrWhiteSpace($SelectionMessage)) { $parts.Add($SelectionMessage) }
+    return ($parts -join ' | ')
 }
 
 function Set-SkillConsolePosition {
@@ -145,6 +151,7 @@ function Start-SkillConsoleRenderer {
         [Parameter(Mandatory)][int]$Cursor,
         [Parameter(Mandatory)]$Selected,
         [AllowNull()][string]$Action,
+        [AllowNull()][string]$SelectionMessage,
         [switch]$ClearScreen
     )
 
@@ -152,7 +159,7 @@ function Start-SkillConsoleRenderer {
     $Renderer.StartRow = [Console]::CursorTop
     $Renderer.LayoutKey = Get-SkillConsoleLayoutKey
     $Renderer.Started = $true
-    $Renderer.PendingText = Get-SkillConsolePendingText -Action $Action
+    $Renderer.PendingText = Get-SkillConsolePendingText -Action $Action -SelectionMessage $SelectionMessage
     $Renderer.RowTexts = @($Rows | ForEach-Object -Begin { $i = 0 } -Process {
         $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Selected $Selected
         $i++
@@ -175,7 +182,8 @@ function Update-SkillConsoleRenderer {
         [Parameter(Mandatory)]$Rows,
         [Parameter(Mandatory)][int]$Cursor,
         [Parameter(Mandatory)]$Selected,
-        [AllowNull()][string]$Action
+        [AllowNull()][string]$Action,
+        [AllowNull()][string]$SelectionMessage
     )
 
     if (-not $Renderer.Started) { return }
@@ -185,7 +193,7 @@ function Update-SkillConsoleRenderer {
         Clear-SkillConsoleRenderer -Renderer $Renderer
         $Renderer.LayoutKey = $layoutKey
     }
-    $pendingText = Get-SkillConsolePendingText -Action $Action
+    $pendingText = Get-SkillConsolePendingText -Action $Action -SelectionMessage $SelectionMessage
     if ($layoutChanged -or $pendingText -ne $Renderer.PendingText) {
         Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $pendingText
         $Renderer.PendingText = $pendingText

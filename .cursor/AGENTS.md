@@ -88,6 +88,15 @@ Apply only the sections relevant to the request. Do not add unnecessary foundati
 Detailed WPF implementation rules are maintained in `.cursor/rules/wpf-development.mdc`; this global block intentionally contains only applicability, routing, and non-negotiable scope guidance.
 <!-- AI_SKILLS_WPF_CURSOR_RULES_END -->
 
+<!-- AI_SKILLS_WPF_POLISH_ADDON_START -->
+## Optional WPF visual verification add-on
+
+- When the optional `wpf-visual-check` Skill is installed, use it as a runtime companion to `wpf-polish` for WPF UI changes.
+- Prefer actual application execution and screenshot or desktop inspection when available.
+- Do not claim visual verification from source inspection or build success alone.
+- If runtime visual inspection is unavailable, report it as not performed.
+<!-- AI_SKILLS_WPF_POLISH_ADDON_END -->
+
 <!-- AI_SKILLS_MCP_SERENA_START -->
 ## MCP: Serena
 
