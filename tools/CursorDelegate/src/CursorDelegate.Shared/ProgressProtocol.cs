@@ -22,6 +22,15 @@ public enum ProgressKind
     Cancelled
 }
 
+/// <summary>進捗ビューアが保持する終端結果の種別です。</summary>
+public enum TerminalKind
+{
+    None,
+    Completed,
+    Failed,
+    Cancelled
+}
+
 /// <summary>CLIから進捗ビューアへ送る、内部思考を含まない進捗イベントです。</summary>
 public sealed record ProgressEvent(
     int ProtocolVersion,

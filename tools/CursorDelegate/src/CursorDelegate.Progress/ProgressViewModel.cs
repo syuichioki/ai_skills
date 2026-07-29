@@ -10,6 +10,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
 {
     private const int PreviewMaxLength = 160;
     private const string WaitingForAssistantText = "Cursorの説明を待っています";
+    private static long s_localSequence = -1;
 
     private string _status = "接続待ち";
     private string _currentSummary = string.Empty;
@@ -23,6 +24,7 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     private bool _assistantTextCompleted;
     private bool _isCompletionBlinking;
     private bool _isTerminal;
+    private TerminalKind _terminalKind = TerminalKind.None;
     private int _readCount;
     private int _changedCount;
     private ProgressEvent? _currentEvent;
@@ -70,6 +72,12 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     /// <summary>終端状態を受信したかどうかです。</summary>
     public bool IsTerminal { get => _isTerminal; private set => SetField(ref _isTerminal, value); }
 
+    /// <summary>終端結果の種別です。</summary>
+    public TerminalKind TerminalKind { get => _terminalKind; private set => SetField(ref _terminalKind, value); }
+
+    /// <summary>失敗またはキャンセルで終端したかどうかです。</summary>
+    public bool IsAbnormalTerminal => TerminalKind is TerminalKind.Failed or TerminalKind.Cancelled;
+
     /// <summary>Named Pipeのスナップショットを適用します。</summary>
     public void ApplySnapshot(ProgressSnapshot snapshot)
     {
@@ -79,6 +87,8 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         Timeline.Clear();
         _seenSequences.Clear();
         _currentEvent = null;
+        IsTerminal = false;
+        TerminalKind = TerminalKind.None;
         foreach (var progressEvent in snapshot.RecentEvents) { ApplyEvent(progressEvent); }
         if (snapshot.Current is not null) { ApplyEvent(snapshot.Current); }
         ApplyAssistantState(snapshot.AssistantText, snapshot.AssistantTextCompleted);
@@ -97,6 +107,18 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         CurrentSummary = progressEvent.Summary;
         Detail = progressEvent.Detail ?? string.Empty;
         IsTerminal |= progressEvent.IsTerminal;
+        if (progressEvent.IsTerminal)
+        {
+            TerminalKind = progressEvent.Kind switch
+            {
+                ProgressKind.Completed => TerminalKind.Completed,
+                ProgressKind.Cancelled => TerminalKind.Cancelled,
+                ProgressKind.Failed => TerminalKind.Failed,
+                _ => TerminalKind.Failed
+            };
+            OnPropertyChanged(nameof(IsAbnormalTerminal));
+        }
+
         UpdateCounts();
     }
 
@@ -111,10 +133,46 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (update.IsFinal)
         {
             AssistantTextCompleted = true;
-            IsCompletionBlinking = true;
+            // 成功終端のときだけ完了点滅する。失敗・キャンセルでは成功完了と誤認させない。
+            IsCompletionBlinking = TerminalKind == TerminalKind.Completed;
         }
 
         UpdateAssistantPresentation();
+    }
+
+    /// <summary>
+    /// Pipe欠落や成果物エラーファイルなど、ローカル検知による異常完了を適用します。
+    /// 既に成功終端なら変更しません。既に失敗終端なら詳細のみ更新します。
+    /// </summary>
+    public void ApplyAbnormalFailure(string phase, string summary, string? detail)
+    {
+        if (TerminalKind == TerminalKind.Completed)
+        {
+            return;
+        }
+
+        if (TerminalKind == TerminalKind.Failed)
+        {
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                Detail = detail;
+            }
+
+            return;
+        }
+
+        var sequence = Interlocked.Decrement(ref s_localSequence);
+        ApplyEvent(new ProgressEvent(
+            1,
+            sequence,
+            DateTimeOffset.UtcNow,
+            ProgressKind.Failed,
+            phase,
+            summary,
+            detail,
+            true));
+        AssistantTextCompleted = true;
+        IsCompletionBlinking = false;
     }
 
     /// <summary>経過時間を更新します。</summary>
@@ -166,6 +224,11 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (propertyName is nameof(AssistantTextCompleted) or nameof(HasAssistantText))
         {
             OnPropertyChanged(nameof(ShowCopyButton));
+        }
+
+        if (propertyName is nameof(TerminalKind))
+        {
+            OnPropertyChanged(nameof(IsAbnormalTerminal));
         }
     }
 

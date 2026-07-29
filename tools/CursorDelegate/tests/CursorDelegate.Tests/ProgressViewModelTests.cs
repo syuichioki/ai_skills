@@ -11,11 +11,12 @@ namespace CursorDelegate.Tests;
 /// <summary>進捗ビューアの表示状態を検証します。</summary>
 public sealed class ProgressViewModelTests
 {
-    /// <summary>アシスタント本文を上書きし、完了後にコピー可能状態へ遷移します。</summary>
+    /// <summary>アシスタント本文を上書きし、成功完了後にコピー可能状態へ遷移します。</summary>
     [Fact]
     public void ApplyAssistantText_OverwritesTextAndEnablesCopyAfterFinal()
     {
         var viewModel = new ProgressViewModel();
+        viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Completed, "完了", "正常終了", null, true));
 
         viewModel.ApplyAssistantText(new AssistantTextUpdate("実", false));
         viewModel.ApplyAssistantText(new AssistantTextUpdate("実装", false));
@@ -31,6 +32,90 @@ public sealed class ProgressViewModelTests
         Assert.True(viewModel.AssistantTextCompleted);
         Assert.True(viewModel.ShowCopyButton);
         Assert.True(viewModel.IsCompletionBlinking);
+        Assert.Equal(TerminalKind.Completed, viewModel.TerminalKind);
+    }
+
+    /// <summary>失敗終端では完了点滅せず異常完了として保持します。</summary>
+    [Fact]
+    public void ApplyEvent_FailedTerminal_DoesNotBlinkOnFinalAssistantText()
+    {
+        var viewModel = new ProgressViewModel();
+        viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Failed, "失敗", "Cursorプロセスが失敗しました", "終了コード: 1", true));
+        viewModel.ApplyAssistantText(new AssistantTextUpdate("報告", true));
+
+        Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
+        Assert.True(viewModel.IsTerminal);
+        Assert.True(viewModel.IsAbnormalTerminal);
+        Assert.True(viewModel.AssistantTextCompleted);
+        Assert.False(viewModel.IsCompletionBlinking);
+    }
+
+    /// <summary>キャンセル終端も異常完了として扱います。</summary>
+    [Fact]
+    public void ApplyEvent_CancelledTerminal_MarksAbnormal()
+    {
+        var viewModel = new ProgressViewModel();
+        viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Cancelled, "キャンセル", "トレイからキャンセル", null, true));
+
+        Assert.Equal(TerminalKind.Cancelled, viewModel.TerminalKind);
+        Assert.True(viewModel.IsAbnormalTerminal);
+    }
+
+    /// <summary>未終端時のローカル異常検知は Failed へ遷移します。</summary>
+    [Fact]
+    public void ApplyAbnormalFailure_WhenNotTerminal_MarksFailed()
+    {
+        var viewModel = new ProgressViewModel();
+        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "boom");
+
+        Assert.True(viewModel.IsTerminal);
+        Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
+        Assert.Equal("失敗", viewModel.Status);
+        Assert.Equal("delegate-error.txt を検出しました", viewModel.CurrentSummary);
+        Assert.Equal("boom", viewModel.Detail);
+        Assert.True(viewModel.AssistantTextCompleted);
+        Assert.False(viewModel.IsCompletionBlinking);
+    }
+
+    /// <summary>既に失敗終端なら詳細だけ更新します。</summary>
+    [Fact]
+    public void ApplyAbnormalFailure_WhenAlreadyFailed_UpdatesDetailOnly()
+    {
+        var viewModel = new ProgressViewModel();
+        viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Failed, "失敗", "既存の失敗", "old", true));
+        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "new detail");
+
+        Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
+        Assert.Equal("既存の失敗", viewModel.CurrentSummary);
+        Assert.Equal("new detail", viewModel.Detail);
+    }
+
+    /// <summary>成功終端後の異常検知は無視します。</summary>
+    [Fact]
+    public void ApplyAbnormalFailure_WhenCompleted_DoesNotOverride()
+    {
+        var viewModel = new ProgressViewModel();
+        viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Completed, "完了", "正常終了", null, true));
+        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "should ignore");
+
+        Assert.Equal(TerminalKind.Completed, viewModel.TerminalKind);
+        Assert.Equal("正常終了", viewModel.CurrentSummary);
+        Assert.Equal(string.Empty, viewModel.Detail);
+    }
+
+    /// <summary>スナップショット復元時に終端種別も復元します。</summary>
+    [Fact]
+    public void ApplySnapshot_RestoresTerminalKind()
+    {
+        var viewModel = new ProgressViewModel();
+        var failed = new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Failed, "失敗", "失敗しました", "detail", true);
+        var snapshot = new ProgressSnapshot(failed, 0, 0, [failed], "最終報告", true);
+
+        viewModel.ApplySnapshot(snapshot);
+
+        Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
+        Assert.True(viewModel.IsAbnormalTerminal);
+        Assert.False(viewModel.IsCompletionBlinking);
     }
 
     /// <summary>最新イベントはCurrentSummaryへ反映し、直前イベントだけをTimelineへ移します。</summary>

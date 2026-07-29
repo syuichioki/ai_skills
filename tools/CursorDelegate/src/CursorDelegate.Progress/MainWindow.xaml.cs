@@ -18,12 +18,15 @@ public partial class MainWindow : Window
     private const double ExpandedHeight = 620;
     private const double CompactWidth = 340;
     private const double CompactHeight = 142;
+    private const string DelegateErrorFileName = "delegate-error.txt";
 
     private readonly ProgressViewerOptions _options;
     private readonly ProgressViewModel _viewModel = new();
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
     private readonly DispatcherTimer _elapsedTimer;
     private readonly TrayIconHost _trayIconHost;
+    private readonly string _delegateErrorPath;
+    private FileSystemWatcher? _errorWatcher;
     private bool _expanded;
     private bool _closeScheduled;
     private bool _forceShutdown;
@@ -32,6 +35,7 @@ public partial class MainWindow : Window
     public MainWindow(ProgressViewerOptions options)
     {
         _options = options;
+        _delegateErrorPath = Path.Combine(options.ArtifactPath, DelegateErrorFileName);
         DataContext = _viewModel;
         InitializeComponent();
         _elapsedTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _viewModel.UpdateElapsed(_stopwatch.Elapsed), Dispatcher);
@@ -40,6 +44,7 @@ public partial class MainWindow : Window
         _trayIconHost.OpenRequested += (_, _) => RestoreFromTray();
         _trayIconHost.ExitConfirmed += (_, _) => _ = ShutdownFromTrayAsync();
         _trayIconHost.WireUp();
+        StartErrorFileWatch();
         _ = ReceiveProgressAsync();
     }
 
@@ -59,6 +64,7 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs eventArgs)
     {
         _elapsedTimer.Stop();
+        StopErrorFileWatch();
         _trayIconHost.Dispose();
     }
 
@@ -174,6 +180,78 @@ public partial class MainWindow : Window
         Close();
     }
 
+    private void StartErrorFileWatch()
+    {
+        try
+        {
+            if (!Directory.Exists(_options.ArtifactPath))
+            {
+                Directory.CreateDirectory(_options.ArtifactPath);
+            }
+
+            if (File.Exists(_delegateErrorPath))
+            {
+                ApplyDelegateErrorFile();
+            }
+
+            _errorWatcher = new FileSystemWatcher(_options.ArtifactPath)
+            {
+                Filter = DelegateErrorFileName,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            _errorWatcher.Created += (_, _) => OnDelegateErrorFileChanged();
+            _errorWatcher.Changed += (_, _) => OnDelegateErrorFileChanged();
+        }
+        catch
+        {
+            // 監視できなくても Pipe 経由の終端通知は継続します。
+        }
+    }
+
+    private void StopErrorFileWatch()
+    {
+        if (_errorWatcher is null)
+        {
+            return;
+        }
+
+        _errorWatcher.EnableRaisingEvents = false;
+        _errorWatcher.Dispose();
+        _errorWatcher = null;
+    }
+
+    private void OnDelegateErrorFileChanged()
+    {
+        // FileSystemWatcher はワーカースレッドから来るため UI スレッドへ戻す。
+        _ = Dispatcher.InvokeAsync(ApplyDelegateErrorFile);
+    }
+
+    private void ApplyDelegateErrorFile()
+    {
+        if (!File.Exists(_delegateErrorPath))
+        {
+            return;
+        }
+
+        string? detail = null;
+        try
+        {
+            detail = File.ReadAllText(_delegateErrorPath, new UTF8Encoding(false)).Trim();
+            if (detail.Length > 400)
+            {
+                detail = detail[..400] + "…";
+            }
+        }
+        catch
+        {
+            detail = "delegate-error.txt を読み取れませんでした。";
+        }
+
+        _viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", detail);
+        MaybeScheduleAutoClose();
+    }
+
     private async Task ReceiveProgressAsync()
     {
         try
@@ -189,15 +267,31 @@ public partial class MainWindow : Window
                 if (message is null) { continue; }
                 await Dispatcher.InvokeAsync(() => ApplyMessage(message));
             }
-        }
-        catch (Exception exception)
-        {
-            // CLI終了後の正常なPipe切断で最終結果を警告に置換しないようにします。
+
+            // 正常な EOF（CLI 終了）でも、終端イベント未受信なら異常完了にする。
             await Dispatcher.InvokeAsync(() =>
             {
                 if (!_viewModel.IsTerminal)
                 {
-                    _viewModel.ApplyEvent(new ProgressEvent(1, -1, DateTimeOffset.UtcNow, ProgressKind.Warning, "進捗表示", "CLIとの接続が切断されました", exception.Message, false));
+                    _viewModel.ApplyAbnormalFailure(
+                        "失敗",
+                        "CLIとの接続が切断されました",
+                        "終端イベントを受信する前に進捗 Pipe が閉じました。");
+                    MaybeScheduleAutoClose();
+                }
+            });
+        }
+        catch (Exception exception)
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (!_viewModel.IsTerminal)
+                {
+                    _viewModel.ApplyAbnormalFailure(
+                        "失敗",
+                        "CLIとの接続が切断されました",
+                        exception.Message);
+                    MaybeScheduleAutoClose();
                 }
             });
         }
@@ -216,18 +310,28 @@ public partial class MainWindow : Window
         else if (message.MessageType == "assistantText" && message.AssistantText is not null)
         {
             _viewModel.ApplyAssistantText(message.AssistantText);
-            if (message.AssistantText.IsFinal && _viewModel.HasAssistantText)
+            if (message.AssistantText.IsFinal
+                && _viewModel.HasAssistantText
+                && _viewModel.TerminalKind == TerminalKind.Completed)
             {
                 BeginCompletionBlink();
             }
         }
-        if (_viewModel.IsTerminal && _options.AutoCloseSeconds is not null && !_closeScheduled)
+
+        MaybeScheduleAutoClose();
+    }
+
+    private void MaybeScheduleAutoClose()
+    {
+        if (!_viewModel.IsTerminal || _options.AutoCloseSeconds is null || _closeScheduled)
         {
-            _closeScheduled = true;
-            var closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(_options.AutoCloseSeconds.Value) };
-            closeTimer.Tick += (_, _) => { closeTimer.Stop(); RequestForceShutdown(); };
-            closeTimer.Start();
+            return;
         }
+
+        _closeScheduled = true;
+        var closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(_options.AutoCloseSeconds.Value) };
+        closeTimer.Tick += (_, _) => { closeTimer.Stop(); RequestForceShutdown(); };
+        closeTimer.Start();
     }
 
     private void BeginCompletionBlink()
