@@ -372,3 +372,24 @@ function Get-SkillPackageInstallPlan {
     }
     return $ordered.ToArray()
 }
+
+function Get-SkillPackageHelpText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$PackageId
+    )
+
+    $safeId = [string]$PackageId
+    if ($safeId -notmatch '^[A-Za-z0-9._-]+$') {
+        return "Overview`r`n`r`nHelp is unavailable for package '$PackageId'."
+    }
+
+    $relativePath = 'Catalog/Help/' + $safeId + '.md'
+    $path = Get-SkillCatalogDataPath -RepositoryRoot $RepositoryRoot -RelativePath $relativePath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return "Overview`r`n`r`nHelp file was not found for package $safeId.`r`nExpected path: Catalog/Help/$safeId.md"
+    }
+
+    return [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false))
+}

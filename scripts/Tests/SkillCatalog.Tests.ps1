@@ -41,22 +41,122 @@ Describe 'Skill catalog loading' {
         New-Item -ItemType Directory -Force -Path $destinationRoot | Out-Null
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
-            $selected = [Collections.Generic.HashSet[string]]::new()
-            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SelectedIds @($selected))
+            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot)
+            $marks = New-SkillPackageMarkMap -Rows $rows
+            $baseline = Copy-SkillPackageMarkMap -Marks $marks
             $parentIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish')
             $childIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish.visual-check')
 
             $childIndex | Should Be ($parentIndex + 1)
             $rows[$childIndex].Depth | Should Be 1
             $rows[$childIndex].ParentPackageId | Should Be 'codex.wpf-polish'
+            $marks['codex.wpf-polish'] | Should Be 'Absent'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
 
-            [void](Set-SkillPackageSelection -Rows $rows -Cursor $childIndex -Selected $selected -Select $true)
-            $selected.Contains('codex.wpf-polish') | Should Be $true
-            $selected.Contains('codex.wpf-polish.visual-check') | Should Be $true
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $childIndex -Marks $marks -Baseline $baseline -Select $true)
+            $marks['codex.wpf-polish'] | Should Be 'KeepOrInstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'KeepOrInstall'
 
-            $change = Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Selected $selected -Select $false
-            $selected.Count | Should Be 0
+            $change = Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Marks $marks -Baseline $baseline -Select $false
+            $marks['codex.wpf-polish'] | Should Be 'Absent'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
             [string]::IsNullOrWhiteSpace($change.Message) | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'initializes installed packages as checked and restores children to baseline when re-checking a parent' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-marks-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-polish.visual-check') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot)
+            $marks = New-SkillPackageMarkMap -Rows $rows
+            $baseline = Copy-SkillPackageMarkMap -Marks $marks
+            $parentIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish')
+            $childIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish.visual-check')
+
+            $marks['codex.wpf-polish'] | Should Be 'KeepOrInstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'KeepOrInstall'
+            (Get-SkillPackageMarkChar -Mark $marks['codex.wpf-polish']) | Should Be '*'
+
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Marks $marks -Baseline $baseline -Select $false)
+            $marks['codex.wpf-polish'] | Should Be 'Absent'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
+
+            $changes = Get-SkillPackageDesiredChanges -Rows $rows -Marks $marks -Baseline $baseline
+            $changes.UninstallIds | Should Be @('codex.wpf-polish', 'codex.wpf-polish.visual-check')
+
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Marks $marks -Baseline $baseline -Select $true)
+            $marks['codex.wpf-polish'] | Should Be 'KeepOrInstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'KeepOrInstall'
+            (Get-SkillPackageDesiredChanges -Rows $rows -Marks $marks -Baseline $baseline).HasChanges | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'marks reinstall with R and resolves install/uninstall/reinstall deltas' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-delta-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-polish') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot)
+            $marks = New-SkillPackageMarkMap -Rows $rows
+            $baseline = Copy-SkillPackageMarkMap -Marks $marks
+            $parentIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish')
+            $childIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish.visual-check')
+
+            $reinstallChange = Set-SkillPackageReinstallMark -Rows $rows -Cursor $parentIndex -Marks $marks
+            [string]::IsNullOrWhiteSpace($reinstallChange.Message) | Should Be $true
+            $marks['codex.wpf-polish'] | Should Be 'Reinstall'
+            (Get-SkillPackageMarkChar -Mark 'Reinstall') | Should Be 'R'
+
+            $blocked = Set-SkillPackageReinstallMark -Rows $rows -Cursor $childIndex -Marks $marks
+            [string]::IsNullOrWhiteSpace($blocked.Message) | Should Be $false
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
+
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $childIndex -Marks $marks -Baseline $baseline -Select $true)
+            $marks['codex.wpf-polish'] | Should Be 'Reinstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'KeepOrInstall'
+
+            $changes = Get-SkillPackageDesiredChanges -Rows $rows -Marks $marks -Baseline $baseline
+            $changes.InstallIds | Should Be @('codex.wpf-polish.visual-check')
+            $changes.ReinstallIds | Should Be @('codex.wpf-polish')
+            $changes.UninstallIds.Count | Should Be 0
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'restores an unchecked optional child to Absent when its parent is re-checked' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-restore-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-polish') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot)
+            $marks = New-SkillPackageMarkMap -Rows $rows
+            $baseline = Copy-SkillPackageMarkMap -Marks $marks
+            $parentIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish')
+            $childIndex = [Array]::IndexOf(@($rows | ForEach-Object { $_.Package.Id }), 'codex.wpf-polish.visual-check')
+
+            $marks['codex.wpf-polish'] | Should Be 'KeepOrInstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
+
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $childIndex -Marks $marks -Baseline $baseline -Select $true)
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'KeepOrInstall'
+
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Marks $marks -Baseline $baseline -Select $false)
+            [void](Set-SkillPackageSelection -Rows $rows -Cursor $parentIndex -Marks $marks -Baseline $baseline -Select $true)
+            $marks['codex.wpf-polish'] | Should Be 'KeepOrInstall'
+            $marks['codex.wpf-polish.visual-check'] | Should Be 'Absent'
         }
         finally {
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
@@ -98,5 +198,58 @@ Describe 'Skill catalog loading' {
         $threw = $false
         try { Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -PackageIds @('mcp.not-found') } catch { $threw = $true }
         $threw | Should Be $true
+    }
+
+    It 'provides Japanese help markdown for every catalog package' {
+        $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        foreach ($entry in @($index.Packages)) {
+            $packageId = [string]$entry.Id
+            $helpPath = Join-Path $repositoryRoot ('scripts\Catalog\Help\{0}.md' -f $packageId)
+            Test-Path -LiteralPath $helpPath -PathType Leaf | Should Be $true
+            $raw = [IO.File]::ReadAllText($helpPath, $utf8)
+            @($raw -split "`r?`n" | Where-Object { $_ -match '^##\s+' }).Count | Should BeGreaterThan 5
+            $text = Get-SkillPackageHelpText -RepositoryRoot $repositoryRoot -PackageId $packageId
+            $text.Length | Should BeGreaterThan 200
+            $text | Should Be $raw
+        }
+    }
+
+    It 'falls back when a help file is missing' {
+        $text = Get-SkillPackageHelpText -RepositoryRoot $repositoryRoot -PackageId 'mcp.does-not-exist-help'
+        $text | Should Match 'Catalog/Help/mcp.does-not-exist-help.md'
+    }
+
+    It 'wraps help text and clamps scroll offsets for the info dialog' {
+        $lines = @(Format-SkillHelpLines -Text ("# Title`r`n`r`n" + ('X' * 25) + "`r`nshort") -Width 10)
+        $lines[0] | Should Be 'Title'
+        $lines[1] | Should Be ''
+        $lines[2] | Should Be ('X' * 10)
+        $lines[3] | Should Be ('X' * 10)
+        $lines[4] | Should Be ('X' * 5)
+        $lines[5] | Should Be 'short'
+
+        $wide = [string][char]0x3042
+        $wideLines = @(Format-SkillHelpLines -Text ($wide * 10) -Width 10)
+        $wideLines.Count | Should Be 2
+        $wideLines[0] | Should Be ($wide * 5)
+        $wideLines[1] | Should Be ($wide * 5)
+        (Get-SkillConsoleTextDisplayWidth -Text $wideLines[0]) | Should Be 10
+        (Pad-SkillConsoleTextToDisplayWidth -Text ($wide * 3) -Width 10).Length | Should Be 7
+
+        $renderer = [pscustomobject]@{ VtEnabled = $false; NativeHandle = [IntPtr]::Zero; OriginalMode = [uint32]0 }
+        $state = New-SkillHelpDialogState -Title 'Demo' -Text (("line`n" * 40)) -Renderer $renderer
+        $state.Layout = [pscustomobject]@{
+            Left = 0; Top = 0; OuterWidth = 40; OuterHeight = 12; BodyVisible = 5; InnerWidth = 20; WindowWidth = 80; WindowHeight = 25
+        }
+        $state.Lines = @(Format-SkillHelpLines -Text (("line`n" * 40)) -Width 20)
+        [void](Set-SkillHelpScrollOffset -State $state -Offset 1000)
+        $state.Offset | Should Be (Get-SkillHelpScrollMax -LineCount $state.Lines.Count -BodyVisible 5)
+        [void](Set-SkillHelpScrollOffset -State $state -Offset -3)
+        $state.Offset | Should Be 0
+
+        $scroll = @(Get-SkillHelpScrollbarChars -LineCount 40 -BodyVisible 5 -Offset 0)
+        $scroll.Count | Should Be 5
+        ($scroll -join '') | Should Match '#'
     }
 }

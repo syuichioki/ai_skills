@@ -53,13 +53,19 @@ function Get-SkillConsoleRowText {
         [Parameter(Mandatory)]$Row,
         [Parameter(Mandatory)][int]$Index,
         [Parameter(Mandatory)][int]$Cursor,
-        [Parameter(Mandatory)]$Selected
+        [Parameter(Mandatory)]$Marks
     )
 
-    $mark = if ($Selected.Contains($Row.Package.Id)) { 'x' } else { ' ' }
+    $packageId = [string]$Row.Package.Id
+    $markName = if ($Marks.ContainsKey($packageId)) { [string]$Marks[$packageId] } else { 'Absent' }
+    $mark = switch ($markName) {
+        'KeepOrInstall' { '*' }
+        'Reinstall' { 'R' }
+        default { ' ' }
+    }
     $prefix = if ($Index -eq $Cursor) { '>' } else { ' ' }
     $depth = if ($Row.PSObject.Properties.Name -contains 'Depth') { [int]$Row.Depth } else { 0 }
-    $namePrefix = if ($depth -gt 0) { ('    ' * $depth) + '└─ ' } else { '' }
+    $namePrefix = if ($depth -gt 0) { ('    ' * $depth) } else { '' }
     $displayName = $namePrefix + [string]$Row.Package.DisplayName
     $displayState = if ($Row.PSObject.Properties.Name -contains 'DisplayState') { [string]$Row.DisplayState } else { [string]$Row.State }
     $text = "{0} [{1}] {2,-34} {3,-12} ({4})" -f $prefix, $mark, $displayName, $displayState, $Row.Package.Tool
@@ -69,13 +75,13 @@ function Get-SkillConsoleRowText {
 }
 
 function Get-SkillConsoleKeysText {
-    return 'Keys: I install / R reinstall / U uninstall / Enter execute / Q quit'
+    return 'Keys: Space keep/install or uninstall / R reinstall / I info / Enter apply / Q quit'
 }
 
 function Get-SkillConsolePendingText {
-    param([AllowNull()][string]$Action, [AllowNull()][string]$SelectionMessage)
+    param([AllowNull()][string]$ChangesText, [AllowNull()][string]$SelectionMessage)
     $parts = [Collections.Generic.List[string]]::new()
-    if (-not [string]::IsNullOrWhiteSpace($Action)) { $parts.Add("Pending action: $Action (press Enter to execute)") }
+    if (-not [string]::IsNullOrWhiteSpace($ChangesText)) { $parts.Add($ChangesText) }
     if (-not [string]::IsNullOrWhiteSpace($SelectionMessage)) { $parts.Add($SelectionMessage) }
     return ($parts -join ' | ')
 }
@@ -149,8 +155,8 @@ function Start-SkillConsoleRenderer {
         [Parameter(Mandatory)]$Renderer,
         [Parameter(Mandatory)]$Rows,
         [Parameter(Mandatory)][int]$Cursor,
-        [Parameter(Mandatory)]$Selected,
-        [AllowNull()][string]$Action,
+        [Parameter(Mandatory)]$Marks,
+        [AllowNull()][string]$ChangesText,
         [AllowNull()][string]$SelectionMessage,
         [switch]$ClearScreen
     )
@@ -159,15 +165,15 @@ function Start-SkillConsoleRenderer {
     $Renderer.StartRow = [Console]::CursorTop
     $Renderer.LayoutKey = Get-SkillConsoleLayoutKey
     $Renderer.Started = $true
-    $Renderer.PendingText = Get-SkillConsolePendingText -Action $Action -SelectionMessage $SelectionMessage
+    $Renderer.PendingText = Get-SkillConsolePendingText -ChangesText $ChangesText -SelectionMessage $SelectionMessage
     $Renderer.RowTexts = @($Rows | ForEach-Object -Begin { $i = 0 } -Process {
-        $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Selected $Selected
+        $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Marks $Marks
         $i++
         $value
     })
 
     try { [Console]::CursorVisible = $false } catch { }
-    Write-SkillConsoleLine -Renderer $Renderer -Row $Renderer.StartRow -Text 'Skill Manager (Up/Down move, Space select, Enter execute)'
+    Write-SkillConsoleLine -Renderer $Renderer -Row $Renderer.StartRow -Text 'Skill Manager (Up/Down move, Space toggle, R reinstall, I info, Enter apply)'
     Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 1) -Text (Get-SkillConsoleKeysText)
     Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $Renderer.PendingText
     for ($index = 0; $index -lt $Renderer.RowTexts.Count; $index++) {
@@ -181,8 +187,8 @@ function Update-SkillConsoleRenderer {
         [Parameter(Mandatory)]$Renderer,
         [Parameter(Mandatory)]$Rows,
         [Parameter(Mandatory)][int]$Cursor,
-        [Parameter(Mandatory)]$Selected,
-        [AllowNull()][string]$Action,
+        [Parameter(Mandatory)]$Marks,
+        [AllowNull()][string]$ChangesText,
         [AllowNull()][string]$SelectionMessage
     )
 
@@ -193,14 +199,14 @@ function Update-SkillConsoleRenderer {
         Clear-SkillConsoleRenderer -Renderer $Renderer
         $Renderer.LayoutKey = $layoutKey
     }
-    $pendingText = Get-SkillConsolePendingText -Action $Action -SelectionMessage $SelectionMessage
+    $pendingText = Get-SkillConsolePendingText -ChangesText $ChangesText -SelectionMessage $SelectionMessage
     if ($layoutChanged -or $pendingText -ne $Renderer.PendingText) {
         Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $pendingText
         $Renderer.PendingText = $pendingText
     }
 
     $newTexts = @($Rows | ForEach-Object -Begin { $i = 0 } -Process {
-        $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Selected $Selected
+        $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Marks $Marks
         $i++
         $value
     })
@@ -242,4 +248,300 @@ function Stop-SkillConsoleRenderer {
         try { [void][SkillManagerConsoleNative]::SetConsoleMode($Renderer.NativeHandle, [uint32]$Renderer.OriginalMode) } catch { }
     }
     $Renderer.Started = $false
+}
+
+function Get-SkillConsoleCharDisplayWidth {
+    param([Parameter(Mandatory)][char]$Char)
+
+    $code = [int]$Char
+    if ($code -le 0x1F -or ($code -ge 0x7F -and $code -le 0x9F)) { return 0 }
+    if ($code -lt 0x1100) { return 1 }
+    if (
+        ($code -ge 0x1100 -and $code -le 0x115F) -or
+        ($code -eq 0x2329) -or ($code -eq 0x232A) -or
+        ($code -ge 0x2E80 -and $code -le 0xA4CF -and $code -ne 0x303F) -or
+        ($code -ge 0xAC00 -and $code -le 0xD7A3) -or
+        ($code -ge 0xF900 -and $code -le 0xFAFF) -or
+        ($code -ge 0xFE10 -and $code -le 0xFE19) -or
+        ($code -ge 0xFE30 -and $code -le 0xFE6F) -or
+        ($code -ge 0xFF00 -and $code -le 0xFF60) -or
+        ($code -ge 0xFFE0 -and $code -le 0xFFE6)
+    ) {
+        return 2
+    }
+    return 1
+}
+
+function Get-SkillConsoleTextDisplayWidth {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $width = 0
+    foreach ($char in $Text.ToCharArray()) {
+        $width += Get-SkillConsoleCharDisplayWidth -Char $char
+    }
+    return $width
+}
+
+function Truncate-SkillConsoleTextToDisplayWidth {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][int]$Width
+    )
+
+    $safeWidth = [Math]::Max(0, $Width)
+    if ($safeWidth -eq 0) { return '' }
+
+    $builder = New-Object System.Text.StringBuilder
+    $used = 0
+    foreach ($char in $Text.ToCharArray()) {
+        $charWidth = Get-SkillConsoleCharDisplayWidth -Char $char
+        if (($used + $charWidth) -gt $safeWidth) { break }
+        [void]$builder.Append($char)
+        $used += $charWidth
+    }
+    return $builder.ToString()
+}
+
+function Pad-SkillConsoleTextToDisplayWidth {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][int]$Width
+    )
+
+    $safeWidth = [Math]::Max(0, $Width)
+    $truncated = Truncate-SkillConsoleTextToDisplayWidth -Text $Text -Width $safeWidth
+    $used = Get-SkillConsoleTextDisplayWidth -Text $truncated
+    if ($used -ge $safeWidth) { return $truncated }
+    return $truncated + (' ' * ($safeWidth - $used))
+}
+
+function Format-SkillHelpLines {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][int]$Width
+    )
+
+    $safeWidth = [Math]::Max(1, $Width)
+    $result = [Collections.Generic.List[string]]::new()
+    foreach ($rawLine in @($Text -split "`r?`n", [StringSplitOptions]::None)) {
+        $line = [string]$rawLine
+        if ($line -match '^#{1,6}\s+(.*)$') {
+            $line = [string]$Matches[1]
+        }
+        if ($line.Length -eq 0) {
+            $result.Add('')
+            continue
+        }
+
+        $builder = New-Object System.Text.StringBuilder
+        $used = 0
+        foreach ($char in $line.ToCharArray()) {
+            $charWidth = Get-SkillConsoleCharDisplayWidth -Char $char
+            if ($charWidth -le 0) { continue }
+            if (($used + $charWidth) -gt $safeWidth -and $builder.Length -gt 0) {
+                $result.Add($builder.ToString())
+                [void]$builder.Clear()
+                $used = 0
+            }
+            [void]$builder.Append($char)
+            $used += $charWidth
+        }
+        $result.Add($builder.ToString())
+    }
+    if ($result.Count -eq 0) { $result.Add('') }
+    return $result.ToArray()
+}
+
+function Get-SkillHelpDialogLayout {
+    $windowWidth = try { [Math]::Max(40, [Console]::WindowWidth) } catch { 80 }
+    $windowHeight = try { [Math]::Max(12, [Console]::WindowHeight) } catch { 25 }
+    $outerWidth = [Math]::Min([Math]::Max(42, $windowWidth - 4), 78)
+    $outerHeight = [Math]::Min([Math]::Max(12, $windowHeight - 2), [Math]::Max(12, $windowHeight - 1))
+    $left = [Math]::Max(0, [int](($windowWidth - $outerWidth) / 2))
+    $top = [Math]::Max(0, [int](($windowHeight - $outerHeight) / 2))
+    $bodyVisible = [Math]::Max(3, $outerHeight - 4)
+    $innerWidth = [Math]::Max(10, $outerWidth - 3)
+    return [pscustomobject]@{
+        Left = $left
+        Top = $top
+        OuterWidth = $outerWidth
+        OuterHeight = $outerHeight
+        BodyVisible = $bodyVisible
+        InnerWidth = $innerWidth
+        WindowWidth = $windowWidth
+        WindowHeight = $windowHeight
+    }
+}
+
+function Get-SkillHelpScrollMax {
+    param(
+        [Parameter(Mandatory)][int]$LineCount,
+        [Parameter(Mandatory)][int]$BodyVisible
+    )
+    return [Math]::Max(0, $LineCount - [Math]::Max(1, $BodyVisible))
+}
+
+function Set-SkillHelpScrollOffset {
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)][int]$Offset
+    )
+    $maxOffset = Get-SkillHelpScrollMax -LineCount $State.Lines.Count -BodyVisible $State.Layout.BodyVisible
+    $State.Offset = [Math]::Min([Math]::Max(0, $Offset), $maxOffset)
+    return $State.Offset
+}
+
+function Get-SkillHelpScrollbarChars {
+    param(
+        [Parameter(Mandatory)][int]$LineCount,
+        [Parameter(Mandatory)][int]$BodyVisible,
+        [Parameter(Mandatory)][int]$Offset
+    )
+
+    $chars = [Collections.Generic.List[string]]::new()
+    if ($LineCount -le $BodyVisible) {
+        for ($i = 0; $i -lt $BodyVisible; $i++) { $chars.Add(' ') }
+        return $chars.ToArray()
+    }
+
+    $thumbSize = [Math]::Max(1, [int][Math]::Floor(($BodyVisible * $BodyVisible) / [double]$LineCount))
+    $thumbSize = [Math]::Min($thumbSize, $BodyVisible)
+    $maxOffset = $LineCount - $BodyVisible
+    $track = $BodyVisible - $thumbSize
+    $thumbStart = if ($maxOffset -le 0 -or $track -le 0) { 0 } else {
+        [int][Math]::Round(($Offset / [double]$maxOffset) * $track)
+    }
+    $thumbStart = [Math]::Min([Math]::Max(0, $thumbStart), $track)
+    for ($i = 0; $i -lt $BodyVisible; $i++) {
+        if ($i -ge $thumbStart -and $i -lt ($thumbStart + $thumbSize)) { $chars.Add('#') }
+        else { $chars.Add(' ') }
+    }
+    return $chars.ToArray()
+}
+
+function Get-SkillHelpTitleBorder {
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][int]$InnerWidth
+    )
+
+    $label = ' ' + $Title.Trim() + ' '
+    $label = Truncate-SkillConsoleTextToDisplayWidth -Text $label -Width $InnerWidth
+    $labelWidth = Get-SkillConsoleTextDisplayWidth -Text $label
+    $pad = [Math]::Max(0, $InnerWidth - $labelWidth)
+    $leftPad = [int][Math]::Floor($pad / 2)
+    $rightPad = $pad - $leftPad
+    return '+' + ('-' * $leftPad) + $label + ('-' * $rightPad) + '+'
+}
+
+function New-SkillHelpDialogState {
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][string]$Text,
+        [Parameter(Mandatory)]$Renderer
+    )
+
+    $layout = Get-SkillHelpDialogLayout
+    $lines = @(Format-SkillHelpLines -Text $Text -Width $layout.InnerWidth)
+    return [pscustomobject]@{
+        Title = $Title
+        Text = $Text
+        Lines = $lines
+        Layout = $layout
+        Offset = 0
+        Renderer = $Renderer
+        LayoutKey = Get-SkillConsoleLayoutKey
+    }
+}
+
+function Write-SkillHelpDialogFrame {
+    param([Parameter(Mandatory)]$State)
+
+    $layout = $State.Layout
+    $renderer = $State.Renderer
+    $innerWidth = $layout.InnerWidth
+    $bodyVisible = $layout.BodyVisible
+    $offset = [int]$State.Offset
+    $lines = @($State.Lines)
+    $scrollChars = @(Get-SkillHelpScrollbarChars -LineCount $lines.Count -BodyVisible $bodyVisible -Offset $offset)
+
+    $titleBorder = Get-SkillHelpTitleBorder -Title $State.Title -InnerWidth $innerWidth
+    Write-SkillConsoleLine -Renderer $renderer -Row $layout.Top -Text ((' ' * $layout.Left) + $titleBorder)
+
+    for ($i = 0; $i -lt $bodyVisible; $i++) {
+        $lineIndex = $offset + $i
+        $content = if ($lineIndex -lt $lines.Count) { [string]$lines[$lineIndex] } else { '' }
+        $content = Pad-SkillConsoleTextToDisplayWidth -Text $content -Width $innerWidth
+        $scroll = if ($i -lt $scrollChars.Count) { $scrollChars[$i] } else { ' ' }
+        $rowText = ((' ' * $layout.Left) + '|' + $content + '|' + $scroll)
+        Write-SkillConsoleLine -Renderer $renderer -Row ($layout.Top + 1 + $i) -Text $rowText
+    }
+
+    $bodyBottom = ((' ' * $layout.Left) + '+' + ('-' * $innerWidth) + '+')
+    Write-SkillConsoleLine -Renderer $renderer -Row ($layout.Top + 1 + $bodyVisible) -Text $bodyBottom
+
+    $footer = Pad-SkillConsoleTextToDisplayWidth -Text ' Up/Down scroll   Esc or I close ' -Width $innerWidth
+    Write-SkillConsoleLine -Renderer $renderer -Row ($layout.Top + 2 + $bodyVisible) -Text ((' ' * $layout.Left) + '|' + $footer + '|')
+    Write-SkillConsoleLine -Renderer $renderer -Row ($layout.Top + 3 + $bodyVisible) -Text ((' ' * $layout.Left) + '+' + ('-' * $innerWidth) + '+')
+}
+
+function Show-SkillHelpDialog {
+    param([Parameter(Mandatory)]$State)
+
+    Clear-SkillConsoleScreen -Renderer $State.Renderer
+    try { [Console]::CursorVisible = $false } catch { }
+    $State.Layout = Get-SkillHelpDialogLayout
+    $State.Lines = @(Format-SkillHelpLines -Text $State.Text -Width $State.Layout.InnerWidth)
+    [void](Set-SkillHelpScrollOffset -State $State -Offset $State.Offset)
+    $State.LayoutKey = Get-SkillConsoleLayoutKey
+    Write-SkillHelpDialogFrame -State $State
+    [void](Set-SkillConsolePosition -Row $State.Layout.Top)
+}
+
+function Update-SkillHelpDialog {
+    param([Parameter(Mandatory)]$State)
+
+    $layoutKey = Get-SkillConsoleLayoutKey
+    if ($layoutKey -ne $State.LayoutKey) {
+        Show-SkillHelpDialog -State $State
+        return
+    }
+    Write-SkillHelpDialogFrame -State $State
+    [void](Set-SkillConsolePosition -Row $State.Layout.Top)
+}
+
+function Invoke-SkillHelpDialog {
+    param(
+        [Parameter(Mandatory)]$Renderer,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][string]$Text
+    )
+
+    $state = New-SkillHelpDialogState -Title $Title -Text $Text -Renderer $Renderer
+    Show-SkillHelpDialog -State $state
+    while ($true) {
+        $key = [Console]::ReadKey($true)
+        $page = [Math]::Max(1, $state.Layout.BodyVisible - 1)
+        switch ($key.Key) {
+            'UpArrow' {
+                [void](Set-SkillHelpScrollOffset -State $state -Offset ($state.Offset - 1))
+                Update-SkillHelpDialog -State $state
+            }
+            'DownArrow' {
+                [void](Set-SkillHelpScrollOffset -State $state -Offset ($state.Offset + 1))
+                Update-SkillHelpDialog -State $state
+            }
+            'PageUp' {
+                [void](Set-SkillHelpScrollOffset -State $state -Offset ($state.Offset - $page))
+                Update-SkillHelpDialog -State $state
+            }
+            'PageDown' {
+                [void](Set-SkillHelpScrollOffset -State $state -Offset ($state.Offset + $page))
+                Update-SkillHelpDialog -State $state
+            }
+            'Escape' { return }
+            'I' { return }
+            default { }
+        }
+    }
 }
