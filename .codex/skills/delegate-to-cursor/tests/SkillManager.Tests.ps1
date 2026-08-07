@@ -461,9 +461,18 @@ Describe 'MCP responsibility separation' {
             $codexSkill = Get-Content -Raw -LiteralPath $codexPath
             $cursorSkill = Get-Content -Raw -LiteralPath $cursorPath
 
-            $cursorSkill | Should Be $codexSkill
             foreach ($token in $requiredByMcp[$mcpName]) {
                 $codexSkill | Should Match ([regex]::Escape($token))
+                $cursorSkill | Should Match ([regex]::Escape($token))
+            }
+
+            if ($mcpName -eq 'serena') {
+                $codexSkill | Should Match 'Edit tool priority for Codex'
+                $cursorSkill | Should Match 'Edit tool priority for Cursor'
+                $cursorSkill | Should Not Be $codexSkill
+            }
+            else {
+                $cursorSkill | Should Be $codexSkill
             }
         }
     }

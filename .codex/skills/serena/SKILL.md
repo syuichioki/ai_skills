@@ -26,6 +26,14 @@ description: Use Serena MCP for semantic code navigation, safe renames, and symb
 - Persist only confirmed, long-lived architecture, directory, naming, and build/test information.
 - Never persist temporary status, unconfirmed assumptions, secrets, credentials, or personal information.
 
+## Edit tool priority for Codex
+
+- Prefer `apply_patch` as the primary local editing mechanism for partial edits, comments, JSX, tests, non-symbol code changes, and files containing unrelated user changes.
+- Before changing an API, client contract, type, class, method, property, or referenced symbol, use Serena to confirm the declaration and relevant references. Use `find_symbol`, `get_symbols_overview`, or `find_referencing_symbols` as appropriate.
+- Use Serena editing tools only when the requested operation is genuinely structural and the operation is safer as a symbol-aware change, such as a bounded `rename_symbol`, `safe_delete_symbol`, or complete symbol replacement after retrieving the symbol body.
+- Do not replace an entire symbol with `replace_symbol_body` merely to make a small line-level change; use `apply_patch` for that case.
+- After a local `apply_patch` edit, treat the current source and compiler/tests as authoritative if Serena's index or diagnostics are stale.
+
 ## Fallback
 
 - If Serena is unavailable, activation fails, the target project is not indexed, or the active project cannot be matched to the target root, report the reason and use scoped local navigation for that operation.

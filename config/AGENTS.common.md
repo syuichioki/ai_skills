@@ -26,6 +26,8 @@ Use an available MCP actively when the task matches its purpose. Do not invoke a
 
 Prefer one appropriate tool over multiple tools that answer the same question. Use the preferred tool first, then fall back only when its result is unavailable, stale, or insufficient.
 
+Edit-tool priority is defined by the client-specific Skill. Do not impose one editing mechanism globally when the Codex and Cursor Skills intentionally choose different safe-editing workflows.
+
 When a semantic tool reports that files are pending index synchronization, wait briefly and re-query the affected symbols before relying on its result. Check semantic-tool diagnostics, but treat compiler and test results as authoritative when they conflict with a stale language-server or index cache.
 
 Use scoped local search and shell commands for configuration, SQL, templates, exact strings, untracked or generated files, Git diffs, builds, tests, formatting, static analysis, and runtime logs.

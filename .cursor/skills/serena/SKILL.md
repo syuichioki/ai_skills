@@ -26,6 +26,15 @@ description: Use Serena MCP for semantic code navigation, safe renames, and symb
 - Persist only confirmed, long-lived architecture, directory, naming, and build/test information.
 - Never persist temporary status, unconfirmed assumptions, secrets, credentials, or personal information.
 
+## Edit tool priority for Cursor
+
+- Prefer Serena's structure-aware editing tools over `apply_patch` when the requested source change maps to a named symbol or repeated references.
+- Use `rename_symbol` for reference-aware renames and `safe_delete_symbol` for deletions that must be checked for remaining references.
+- For a complete symbol implementation, first retrieve its body with `find_symbol` and `include_body=True`, then use `replace_symbol_body`. For new top-level code, use `insert_before_symbol` or `insert_after_symbol`.
+- For repeated small edits across files, use `replace_in_files` with `dry_run=True` first, then apply only the reviewed occurrence IDs or an explicitly guarded expected count.
+- Use `apply_patch` as a fallback for non-code files, edits that do not map cleanly to a symbol, and small line-level changes where structure-aware editing would add risk or unnecessary scope.
+- Preserve existing user changes and verify the resulting diff after any Serena edit.
+
 ## Fallback
 
 - If Serena is unavailable, activation fails, the target project is not indexed, or the active project cannot be matched to the target root, report the reason and use scoped local navigation for that operation.

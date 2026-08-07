@@ -194,6 +194,32 @@ Describe 'Skill catalog loading' {
         $catalog.ComponentById.ContainsKey('component.codex.wpf-guidance') | Should Be $false
     }
 
+    It 'installs client-specific Serena edit priorities' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-serena-priority-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            $codexSkill = Get-Content -Raw (Join-Path $destinationRoot '.codex\skills\serena\SKILL.md')
+            $cursorSkill = Get-Content -Raw (Join-Path $destinationRoot '.cursor\skills\serena\SKILL.md')
+            $commonGuidance = Get-Content -Raw (Join-Path $destinationRoot '.codex\AGENTS.md')
+            $hookConfig = Get-Content -Raw (Join-Path $repositoryRoot 'config\mcp\context-mode.codex.hooks.json')
+
+            $codexSkill | Should Match 'Edit tool priority for Codex'
+            $codexSkill | Should Match 'Prefer `apply_patch` as the primary local editing mechanism'
+            $codexSkill | Should Match 'find_referencing_symbols'
+            $cursorSkill | Should Match 'Edit tool priority for Cursor'
+            $cursorSkill | Should Match 'replace_symbol_body'
+            $cursorSkill | Should Match 'replace_in_files.*dry_run=True'
+            $cursorSkill | Should Match 'Use `apply_patch` as a fallback'
+            $codexSkill | Should Not Be $cursorSkill
+            $commonGuidance | Should Not Match 'apply_patch'
+            $hookConfig | Should Match 'apply_patch'
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
     It 'rejects unknown package IDs' {
         $threw = $false
         try { Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -PackageIds @('mcp.not-found') } catch { $threw = $true }
