@@ -328,8 +328,14 @@ command = `"keep-me`"
         $cursorMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.cursor\mcp.json') | ConvertFrom-Json
         $cursorMcp.mcpServers.serena.command | Should Be 'uvx'
         $cursorMcp.mcpServers.serena.timeout | Should Be 90
-        (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'mcp_servers\.serena'
-        (Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')) | Should Match 'startup_timeout_sec\s*=\s*90'
+        $codexMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')
+        $codexMcp | Should Match 'mcp_servers\.serena'
+        $codexMcp | Should Match 'startup_timeout_sec\s*=\s*90'
+        $codexMcp | Should Match '--project-from-cwd'
+        $codexMcp | Should Match '--open-web-dashboard'
+        $codexMcp | Should Match 'false'
+        (@($cursorMcp.mcpServers.serena.args) -contains '--project-from-cwd') | Should Be $false
+        (@($cursorMcp.mcpServers.serena.args) -contains '--open-web-dashboard') | Should Be $false
     }
 
     It '4つのMCP接続設定をJSON/TOMLへ個別に挿入・削除できる' {
@@ -443,7 +449,7 @@ Describe 'MCP responsibility separation' {
 
     It 'Codex and Cursor skills contain the operation procedures' {
         $requiredByMcp = @{
-            serena = @('serena project index', 'get_current_config', 'activate_project', 'find_symbol')
+            serena = @('initial_instructions', 'serena project index', 'get_current_config', 'activate_project', 'find_symbol', 'get_symbols_overview', 'find_referencing_symbols')
             'context-mode' = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
             context7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
             codegraph = @('codegraph init', 'codegraph sync', 'codegraph_explore')

@@ -104,6 +104,7 @@ Use Serena when semantic navigation, symbol definitions or references, safe rena
 
 - Prefer CodeGraph for repository-wide callers, callees, dependency relationships, and impact analysis when it is indexed.
 - Use Serena alongside CodeGraph when symbol-level context or safe reference updates are needed.
+- For additions or changes to API/client contracts, types, or referenced symbols, before editing use Serena to confirm the relevant declaration and references. In the work report, state the actual Serena operations and findings; if no semantic query succeeds, report the reason and the scoped fallback.
 - If Serena is unavailable or fails, use scoped local navigation and preserve the current source as authoritative.
 - Use Context7 for third-party library documentation and Context Mode for large logs or outputs.
 <!-- AI_SKILLS_MCP_SERENA_END -->
