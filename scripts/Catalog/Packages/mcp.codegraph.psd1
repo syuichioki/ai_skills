@@ -19,7 +19,13 @@
                 NpmPackage = '@colbymchenry/codegraph'
             }
         )
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp')
+        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp')
+        TargetComponents = @{
+            Codex = @('component.common.codex-guidance', 'component.codex.codegraph-skill', 'component.codex.codegraph-guidance', 'component.codex.codegraph-mcp')
+            Cursor = @('component.common.cursor-guidance', 'component.cursor.codegraph-skill', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp')
+            Antigravity = @('component.antigravity.codegraph-skill', 'component.antigravity.codegraph-mcp')
+        }
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-mcp')
     }
     Components = @(
         @{
@@ -72,6 +78,22 @@
             Destination = '.codex/config.toml'
             ManagedTables = @('mcp_servers.codegraph')
             SkipIfInstallerSucceeded = $true
+        }
+        @{
+            Id = 'component.antigravity.codegraph-skill'
+            DisplayName = 'Antigravity CodeGraph Skill'
+            Kind = 'Directory'
+            Source = '.antigravity/skills/codegraph'
+            Destination = '.gemini/config/skills/codegraph'
+        }
+        @{
+            Id = 'component.antigravity.codegraph-mcp'
+            DisplayName = 'Antigravity CodeGraph MCP entry'
+            Kind = 'JsonMerge'
+            Source = 'config/mcp/codegraph.antigravity.mcp.json'
+            Destination = '.gemini/config/mcp_config.json'
+            RootKey = 'mcpServers'
+            ManagedKeys = @('codegraph')
         }
     )
 }

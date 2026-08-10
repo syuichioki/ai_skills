@@ -75,7 +75,7 @@ function Get-SkillConsoleRowText {
 }
 
 function Get-SkillConsoleKeysText {
-    return 'Keys: Space keep/install or uninstall / R reinstall / I info / Enter apply / Q quit'
+    return 'Keys: Left/Right AI / Space keep/install or uninstall / R reinstall / I info / Enter apply / Q quit'
 }
 
 function Get-SkillConsolePendingText {
@@ -84,6 +84,12 @@ function Get-SkillConsolePendingText {
     if (-not [string]::IsNullOrWhiteSpace($ChangesText)) { $parts.Add($ChangesText) }
     if (-not [string]::IsNullOrWhiteSpace($SelectionMessage)) { $parts.Add($SelectionMessage) }
     return ($parts -join ' | ')
+}
+
+function Get-SkillConsoleSelectedTargetText {
+    param([AllowNull()][string]$Target)
+    $targetText = if ([string]::IsNullOrWhiteSpace($Target)) { 'All installed targets' } else { $Target }
+    return "Selected AI: $targetText"
 }
 
 function Set-SkillConsolePosition {
@@ -143,9 +149,11 @@ function New-SkillConsoleRenderer {
         OriginalMode = $nativeMode.OriginalMode
         Started = $false
         StartRow = 0
-        HeaderRowCount = 3
+        HeaderRowCount = 4
         RowTexts = @()
         PendingText = $null
+        TitleText = $null
+        SelectedTargetText = $null
         LayoutKey = $null
     }
 }
@@ -156,6 +164,7 @@ function Start-SkillConsoleRenderer {
         [Parameter(Mandatory)]$Rows,
         [Parameter(Mandatory)][int]$Cursor,
         [Parameter(Mandatory)]$Marks,
+        [AllowNull()][string]$Target,
         [AllowNull()][string]$ChangesText,
         [AllowNull()][string]$SelectionMessage,
         [switch]$ClearScreen
@@ -165,6 +174,7 @@ function Start-SkillConsoleRenderer {
     $Renderer.StartRow = [Console]::CursorTop
     $Renderer.LayoutKey = Get-SkillConsoleLayoutKey
     $Renderer.Started = $true
+    $Renderer.SelectedTargetText = Get-SkillConsoleSelectedTargetText -Target $Target
     $Renderer.PendingText = Get-SkillConsolePendingText -ChangesText $ChangesText -SelectionMessage $SelectionMessage
     $Renderer.RowTexts = @($Rows | ForEach-Object -Begin { $i = 0 } -Process {
         $value = Get-SkillConsoleRowText -Row $_ -Index $i -Cursor $Cursor -Marks $Marks
@@ -173,9 +183,12 @@ function Start-SkillConsoleRenderer {
     })
 
     try { [Console]::CursorVisible = $false } catch { }
-    Write-SkillConsoleLine -Renderer $Renderer -Row $Renderer.StartRow -Text 'Skill Manager (Up/Down move, Space toggle, R reinstall, I info, Enter apply)'
+    $targetText = if ([string]::IsNullOrWhiteSpace($Target)) { 'All installed targets' } else { "< $Target >" }
+    $Renderer.TitleText = "Skill Manager  AI: $targetText (Up/Down move, Space toggle, R reinstall, I info, Enter apply)"
+    Write-SkillConsoleLine -Renderer $Renderer -Row $Renderer.StartRow -Text $Renderer.TitleText
     Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 1) -Text (Get-SkillConsoleKeysText)
-    Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $Renderer.PendingText
+    Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $Renderer.SelectedTargetText
+    Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 3) -Text $Renderer.PendingText
     for ($index = 0; $index -lt $Renderer.RowTexts.Count; $index++) {
         Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + $Renderer.HeaderRowCount + $index) -Text $Renderer.RowTexts[$index]
     }
@@ -188,6 +201,7 @@ function Update-SkillConsoleRenderer {
         [Parameter(Mandatory)]$Rows,
         [Parameter(Mandatory)][int]$Cursor,
         [Parameter(Mandatory)]$Marks,
+        [AllowNull()][string]$Target,
         [AllowNull()][string]$ChangesText,
         [AllowNull()][string]$SelectionMessage
     )
@@ -199,9 +213,15 @@ function Update-SkillConsoleRenderer {
         Clear-SkillConsoleRenderer -Renderer $Renderer
         $Renderer.LayoutKey = $layoutKey
     }
+    $selectedTargetText = Get-SkillConsoleSelectedTargetText -Target $Target
+    if ($layoutChanged -or $selectedTargetText -ne $Renderer.SelectedTargetText) {
+        Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $selectedTargetText
+        $Renderer.SelectedTargetText = $selectedTargetText
+    }
+
     $pendingText = Get-SkillConsolePendingText -ChangesText $ChangesText -SelectionMessage $SelectionMessage
     if ($layoutChanged -or $pendingText -ne $Renderer.PendingText) {
-        Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 2) -Text $pendingText
+        Write-SkillConsoleLine -Renderer $Renderer -Row ($Renderer.StartRow + 3) -Text $pendingText
         $Renderer.PendingText = $pendingText
     }
 

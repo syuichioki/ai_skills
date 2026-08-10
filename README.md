@@ -1,6 +1,6 @@
 # ai_skills
 
-CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示するローカルツール、および Codex / Cursor 向け MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph）を管理します。
+CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示するローカルツール、および Codex / Cursor / Antigravity 向け MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph）を管理します。
 
 ## セットアップ
 
@@ -19,6 +19,8 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 - `%USERPROFILE%\.codex\config.toml` 内の管理対象 `mcp_servers.*`（キー単位マージ）
 - `%USERPROFILE%\.cursor\AGENTS.md` / `skills\` / `rules\`
 - `%USERPROFILE%\.cursor\mcp.json` / `hooks.json`（キー単位マージ）
+- `%USERPROFILE%\.gemini\config\skills\serena` / `context-mode` / `context7` / `codegraph`
+- `%USERPROFILE%\.gemini\config\mcp_config.json` 内の管理対象 `mcpServers.*`（キー単位マージ）
 
 既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` および MCP 設定は全体を上書きせず、管理ブロック / 管理キーだけを追加または更新します。
 
@@ -26,7 +28,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 ### Skillの個別管理
 
-引数なしで実行すると、矢印キーで移動し、Space で希望状態（導入／維持／削除）を切り替え、`R` で再導入マーク、`I` でパッケージ説明（Unix 風テキストウィンドウ）、Enter で差分の確認と実行、`Q` で終了するコンソール管理画面を開きます。導入済みは最初から `[*]`、再導入は `[R]` です。確認画面には不足前提と導入手段（winget / npm）も表示されます。
+引数なしで実行すると、左／右矢印で対象 AI（Codex / Cursor / Antigravity）を切り替え、上下矢印で一覧を移動します。Space で希望状態（導入／維持／削除）を切り替え、`R` で再導入マーク、`I` でパッケージ説明（Unix 風テキストウィンドウ）、Enter で選択中 AI の差分を確認・実行、`Q` で終了します。導入済みは最初から `[*]`、再導入は `[R]` です。確認画面には不足前提と導入手段（winget / npm）も表示されます。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1'
@@ -43,6 +45,10 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
   -Action Uninstall -SkillId cursor.wpf-app-design -WhatIf
+
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId mcp.serena,mcp.context-mode,mcp.context7,mcp.codegraph `
+  -Target Antigravity
 ```
 
 `-SkipBootstrap` を付けると、不足前提があっても winget / npm による自動導入を行いません（上級者・CI 用）。
@@ -65,16 +71,16 @@ WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にイ�
 
 | Package ID | 内容 | 自動導入する前提 |
 |---|---|---|
-| `mcp.serena` | Serena MCP統合（接続設定 + AGENTS方針 + 操作Skill） | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
-| `mcp.context-mode` | Context Mode MCP統合（接続設定 + hooks + AGENTS方針 + 操作Skill） | Node.js LTS（winget）、`npm i -g context-mode` |
-| `mcp.context7` | Context7 MCP統合（接続設定 + AGENTS方針 + 操作Skill） | Node.js LTS（`npx`） |
-| `mcp.codegraph` | CodeGraph MCP統合（接続設定 + AGENTS方針 + 操作Skill、公式 `codegraph install` 優先） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
+| `mcp.serena` | Serena MCP統合（接続設定 + クライアント別方針 + 操作Skill） | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
+| `mcp.context-mode` | Context Mode MCP統合（接続設定 + 操作Skill、hooks はCodex/Cursorのみ） | Node.js LTS（winget）、`npm i -g context-mode` |
+| `mcp.context7` | Context7 MCP統合（接続設定 + クライアント別方針 + 操作Skill） | Node.js LTS（`npx`） |
+| `mcp.codegraph` | CodeGraph MCP統合（接続設定 + クライアント別方針 + 操作Skill、公式 `codegraph install` は対象未指定時のみ優先） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
 
 ### MCPの利用方針
 
 MCPは単一の検索順位ではなく、タスクの種類に応じて利用します。利用可能な場合は積極的に使い、未導入または失敗時はスコープを絞ったローカル手段へフォールバックします。
 
-MCP統合は、接続設定、利用判断、操作手順を分離して管理します。Codexの接続設定は`%USERPROFILE%\.codex\config.toml`、Cursorの接続設定は`%USERPROFILE%\.cursor\mcp.json`へマージされます。利用判断は各`AGENTS.md`の管理ブロック、具体的な初期化・呼び出し手順は各MCPの`skills/<mcp>/SKILL.md`で管理します。
+MCP統合は、接続設定、利用判断、操作手順を分離して管理します。Codexの接続設定は`%USERPROFILE%\.codex\config.toml`、Cursorの接続設定は`%USERPROFILE%\.cursor\mcp.json`、Antigravityの接続設定は`%USERPROFILE%\.gemini\config\mcp_config.json`へ管理キー単位でマージされます。利用判断と具体的な初期化・呼び出し手順は各MCPの`skills/<mcp>/SKILL.md`で管理します。Antigravity向けには既存Codex/Cursor用のContext Mode hooksを流用しません。イベントと入出力形式が異なるため、MCP設定と操作Skillだけを導入します。
 
 - リポジトリ構造・依存関係・影響範囲: CodeGraph
 - シンボル定義・参照・安全なリネーム: Serena
@@ -101,8 +107,8 @@ Codex で Context Mode の hook ルーティングを有効にする場合、`%U
 
 ### 導入後の確認
 
-1. Codex / Cursor を再起動する
-2. Cursor: Settings → MCP で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認
+1. Codex / Cursor / Antigravity を再起動する
+2. Cursor または Antigravity の MCP 管理画面で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認する
 3. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
 
 ## 委譲と進捗表示

@@ -5,6 +5,10 @@ param(
 
     [string[]]$SkillId,
 
+    [AllowEmptyString()]
+    [ValidateSet('Codex', 'Cursor', 'Antigravity')]
+    [string]$Target,
+
     [ValidateNotNullOrEmpty()]
     [string]$DestinationRoot = $env:USERPROFILE,
 
@@ -25,7 +29,7 @@ if ($null -ne $SkillId) {
 }
 
 if (-not $NonInteractive -and [string]::IsNullOrWhiteSpace($Action) -and $skillIds.Count -eq 0) {
-    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
     return
 }
 
@@ -36,4 +40,4 @@ if ($skillIds.Count -eq 0) {
     throw '-SkillId is required for non-interactive operation.'
 }
 
-Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap

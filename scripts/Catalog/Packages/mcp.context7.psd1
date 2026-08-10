@@ -12,7 +12,13 @@
                 WingetId = 'OpenJS.NodeJS.LTS'
             }
         )
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp')
+        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp')
+        TargetComponents = @{
+            Codex = @('component.common.codex-guidance', 'component.codex.context7-skill', 'component.codex.context7-guidance', 'component.codex.context7-mcp')
+            Cursor = @('component.common.cursor-guidance', 'component.cursor.context7-skill', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp')
+            Antigravity = @('component.antigravity.context7-skill', 'component.antigravity.context7-mcp')
+        }
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp', 'component.antigravity.context7-skill', 'component.antigravity.context7-mcp')
     }
     Components = @(
         @{
@@ -70,6 +76,22 @@
             Source = 'config/mcp/context7.codex.toml'
             Destination = '.codex/config.toml'
             ManagedTables = @('mcp_servers.context7')
+        }
+        @{
+            Id = 'component.antigravity.context7-skill'
+            DisplayName = 'Antigravity Context7 Skill'
+            Kind = 'Directory'
+            Source = '.antigravity/skills/context7'
+            Destination = '.gemini/config/skills/context7'
+        }
+        @{
+            Id = 'component.antigravity.context7-mcp'
+            DisplayName = 'Antigravity Context7 MCP entry'
+            Kind = 'JsonMerge'
+            Source = 'config/mcp/context7.antigravity.mcp.json'
+            Destination = '.gemini/config/mcp_config.json'
+            RootKey = 'mcpServers'
+            ManagedKeys = @('context7')
         }
     )
 }

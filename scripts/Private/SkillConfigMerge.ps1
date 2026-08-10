@@ -27,7 +27,7 @@ function ConvertTo-OrderedHashtableFromObject {
 }
 
 function ConvertFrom-JsonHashtable {
-    param([Parameter(Mandatory)][string]$Json)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Json)
     if ([string]::IsNullOrWhiteSpace($Json)) { return @{} }
     $obj = $Json | ConvertFrom-Json
     $converted = ConvertTo-OrderedHashtableFromObject -InputObject $obj

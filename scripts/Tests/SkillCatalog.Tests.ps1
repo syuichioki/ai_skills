@@ -9,11 +9,11 @@ Describe 'Skill catalog loading' {
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
     }
 
-    It 'loads the complete catalog with the original component count' {
+    It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
         @($catalog.Packages).Count | Should Be 11
-        @($catalog.Components).Count | Should Be 45
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 45
+        @($catalog.Components).Count | Should Be 53
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 53
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {
@@ -217,6 +217,117 @@ Describe 'Skill catalog loading' {
         }
         finally {
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'filters package rows and selection state by the selected AI target' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-target-rows-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $antigravityRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
+            @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')
+
+            $codexRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex)
+            ((@($codexRows | ForEach-Object { $_.Package.Id }) -join '|')) | Should Match 'codex.wpf-polish'
+            ((@($codexRows | ForEach-Object { $_.Package.Id }) -join '|')) | Should Match 'mcp.serena'
+
+            $antigravityState = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $codexState = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex
+            $antigravityState.Marks['mcp.serena'] = 'KeepOrInstall'
+            $codexState.Marks['mcp.serena'] | Should Be 'Absent'
+            (Get-SkillConsoleKeysText) | Should Match 'Left/Right AI'
+            (Get-SkillConsoleSelectedTargetText -Target Codex) | Should Be 'Selected AI: Codex'
+            (New-SkillConsoleRenderer).HeaderRowCount | Should Be 4
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'installs and removes only Antigravity Serena components' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-antigravity-serena-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $configPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath) | Out-Null
+            [IO.File]::WriteAllText($configPath, '{"mcpServers":{"custom":{"command":"custom-server"}}}', [Text.UTF8Encoding]::new($false))
+
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\serena\SKILL.md') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\serena\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.cursor\skills\serena\SKILL.md') | Should Be $false
+            $installed = Get-Content -Raw $configPath | ConvertFrom-Json
+            $installed.mcpServers.custom.command | Should Be 'custom-server'
+            $installed.mcpServers.serena.command | Should Be 'uvx'
+
+            Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -NoBackup
+            $removed = Get-Content -Raw $configPath | ConvertFrom-Json
+            $removed.mcpServers.custom.command | Should Be 'custom-server'
+            ((@($removed.mcpServers.PSObject.Properties.Name) -join '|')) | Should Not Match '(^|\|)serena(\||$)'
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'treats an empty Antigravity MCP configuration file as unconfigured' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-antigravity-empty-mcp-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $configPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath) | Out-Null
+            [IO.File]::WriteAllText($configPath, '', [Text.UTF8Encoding]::new($false))
+
+            $component = $catalog.ComponentById['component.antigravity.serena-mcp']
+            (Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot).State | Should Be 'NotInstalled'
+
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            $installed = Get-Content -Raw $configPath | ConvertFrom-Json
+            $installed.mcpServers.serena.command | Should Be 'uvx'
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'merges every Antigravity MCP entry without replacing unrelated servers' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-antigravity-mcp-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $configPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath) | Out-Null
+            [IO.File]::WriteAllText($configPath, '{"mcpServers":{"custom":{"command":"custom-server"}}}', [Text.UTF8Encoding]::new($false))
+            $componentIds = @('component.antigravity.serena-mcp', 'component.antigravity.context-mode-mcp', 'component.antigravity.context7-mcp', 'component.antigravity.codegraph-mcp')
+            foreach ($componentId in $componentIds) {
+                $component = $catalog.ComponentById[$componentId]
+                $result = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+                Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $repositoryRoot
+            }
+            $installed = Get-Content -Raw $configPath | ConvertFrom-Json
+            $installed.mcpServers.custom.command | Should Be 'custom-server'
+            ((@($installed.mcpServers.PSObject.Properties.Name) -join '|')) | Should Match 'serena'
+            ((@($installed.mcpServers.PSObject.Properties.Name) -join '|')) | Should Match 'context-mode'
+            ((@($installed.mcpServers.PSObject.Properties.Name) -join '|')) | Should Match 'context7'
+            ((@($installed.mcpServers.PSObject.Properties.Name) -join '|')) | Should Match 'codegraph'
+
+            foreach ($componentId in $componentIds) {
+                $component = $catalog.ComponentById[$componentId]
+                $result = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
+                Remove-SkillComponentContent -Component $component -Result $result
+            }
+            $removed = Get-Content -Raw $configPath | ConvertFrom-Json
+            $removed.mcpServers.custom.command | Should Be 'custom-server'
+            @($removed.mcpServers.PSObject.Properties.Name).Count | Should Be 1
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'keeps Antigravity out of the legacy combined MCP component set' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+        foreach ($packageId in @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')) {
+            ((@(Get-SkillPackageComponentIds -Package $catalog.PackageById[$packageId]) -join '|')) | Should Not Match 'component.antigravity.'
         }
     }
 

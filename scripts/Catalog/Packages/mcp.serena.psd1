@@ -19,7 +19,13 @@
                 WingetId = 'Git.Git'
             }
         )
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp')
+        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp')
+        TargetComponents = @{
+            Codex = @('component.common.codex-guidance', 'component.codex.serena-skill', 'component.codex.serena-guidance', 'component.codex.serena-mcp')
+            Cursor = @('component.common.cursor-guidance', 'component.cursor.serena-skill', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp')
+            Antigravity = @('component.antigravity.serena-skill', 'component.antigravity.serena-mcp')
+        }
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp', 'component.antigravity.serena-skill', 'component.antigravity.serena-mcp')
     }
     Components = @(
         @{
@@ -70,6 +76,22 @@
             Source = 'config/mcp/serena.codex.toml'
             Destination = '.codex/config.toml'
             ManagedTables = @('mcp_servers.serena')
+        }
+        @{
+            Id = 'component.antigravity.serena-skill'
+            DisplayName = 'Antigravity Serena Skill'
+            Kind = 'Directory'
+            Source = '.antigravity/skills/serena'
+            Destination = '.gemini/config/skills/serena'
+        }
+        @{
+            Id = 'component.antigravity.serena-mcp'
+            DisplayName = 'Antigravity Serena MCP entry'
+            Kind = 'JsonMerge'
+            Source = 'config/mcp/serena.antigravity.mcp.json'
+            Destination = '.gemini/config/mcp_config.json'
+            RootKey = 'mcpServers'
+            ManagedKeys = @('serena')
         }
     )
 }
