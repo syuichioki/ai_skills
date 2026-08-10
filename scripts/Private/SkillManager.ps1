@@ -25,7 +25,15 @@ function Get-Sha256ForBytes {
 
 function Get-FileSha256 {
     param([Parameter(Mandatory)][string]$Path)
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha.Dispose()
+        $stream.Dispose()
+    }
 }
 
 function Get-NormalizedTextSha256 {
@@ -995,7 +1003,7 @@ function Invoke-SkillManagerInteractive {
                     $allOperationIds = @($changes.UninstallIds + $changes.InstallIds + $changes.ReinstallIds | Select-Object -Unique)
                     Write-Host ('Packages: ' + ($allOperationIds -join ', '))
                     Write-Host ('Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $allOperationIds -Catalog $catalog -Target $activeTarget | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', '))
-                    $confirmation = Read-Host "Execute for $activeTarget? [y/N]"
+                    $confirmation = Read-Host "Execute for ${activeTarget}? [y/N]"
                     if ($confirmation -match '^(y|yes)$') {
                         if ($changes.UninstallIds.Count -gt 0) { Invoke-SkillManagerOperation -Action Uninstall -PackageIds $changes.UninstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap }
                         if ($changes.InstallIds.Count -gt 0) { Invoke-SkillManagerOperation -Action Install -PackageIds $changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap }

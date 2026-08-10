@@ -239,6 +239,7 @@ function Get-SkillCatalogModel {
         if ($shouldLoad) {
             $definition = Get-SkillPackageDefinition -CatalogIndex $index -RepositoryRoot $RepositoryRoot -PackageId $packageId
             $package = $definition.Package
+            if ($indexEntry.Contains('Description')) { $package.Description = [string]$indexEntry.Description }
             foreach ($component in $definition.Components) {
                 $componentId = [string]$component.Id
                 if ($componentById.ContainsKey($componentId)) {
@@ -252,6 +253,7 @@ function Get-SkillCatalogModel {
             $package = @{
                 Id = $indexEntry.Id
                 DisplayName = $indexEntry.DisplayName
+                Description = if ($indexEntry.Contains('Description')) { [string]$indexEntry.Description } else { '' }
                 Tool = $indexEntry.Tool
                 Components = @($indexEntry.Components)
             }

@@ -9,6 +9,28 @@ Describe 'Skill catalog loading' {
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
     }
 
+    It 'loads the catalog in Windows PowerShell when it contains Japanese descriptions' {
+        $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $catalogPath = Join-Path $repositoryRoot 'scripts\SkillCatalog.psd1'
+        $escapedCatalogPath = $catalogPath.Replace("'", "''")
+        $command = "`$catalog = Import-PowerShellDataFile -LiteralPath '$escapedCatalogPath' -ErrorAction Stop; @(`$catalog.PackageFiles).Count"
+
+        $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
+        $LASTEXITCODE | Should Be 0
+        (@($output) -join "`n") | Should Match '^11$'
+    }
+
+    It 'supports Antigravity WhatIf in Windows PowerShell' {
+        $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $scriptPath = Join-Path $repositoryRoot 'scripts\Manage-Skills.ps1'
+        $escapedScriptPath = $scriptPath.Replace("'", "''")
+        $command = "& '$escapedScriptPath' -Action Install -SkillId mcp.serena -Target Antigravity -SkipBootstrap -NoBackup -WhatIf"
+
+        $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
+        $LASTEXITCODE | Should Be 0
+        (@($output) -join "`n") | Should Match 'What if:'
+    }
+
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
         @($catalog.Packages).Count | Should Be 11
@@ -226,6 +248,21 @@ Describe 'Skill catalog loading' {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
             $antigravityRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
             @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')
+            $antigravityRows[0].Package.Description | Should Be 'セマンティックなコード調査・編集'
+            (Get-SkillConsoleRowText -Row $antigravityRows[0] -Index 0 -Cursor 0 -Marks @{ 'mcp.serena' = 'KeepOrInstall' }) | Should Match 'MCP: Serena\s+セマンティックなコード調査・編集'
+            $rowTexts = @($antigravityRows | ForEach-Object -Begin { $index = 0 } -Process {
+                $text = Get-SkillConsoleRowText -Row $_ -Index $index -Cursor 0 -Marks @{ 'mcp.serena' = 'KeepOrInstall'; 'mcp.context-mode' = 'KeepOrInstall'; 'mcp.context7' = 'KeepOrInstall'; 'mcp.codegraph' = 'KeepOrInstall' }
+                $index++
+                $text
+            })
+            $stateColumns = @($rowTexts | ForEach-Object {
+                $stateStart = $_.IndexOf('Installed')
+                Get-SkillConsoleDisplayWidth -Text $_.Substring(0, $stateStart)
+            })
+            @($stateColumns | Select-Object -Unique).Count | Should Be 1
+            $limited = Limit-SkillConsoleText -Text 'MCP: Serena セマンティックなコード調査・編集' -Width 20
+            ((Get-SkillConsoleDisplayWidth -Text $limited) -le 20) | Should Be $true
+            (Get-SkillConsoleDisplayWidth -Text $limited) | Should Be 20
 
             $codexRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex)
             ((@($codexRows | ForEach-Object { $_.Package.Id }) -join '|')) | Should Match 'codex.wpf-polish'

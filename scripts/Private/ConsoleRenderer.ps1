@@ -48,6 +48,62 @@ function Get-SkillConsoleLineWidth {
     catch { return 120 }
 }
 
+function Get-SkillConsoleDisplayWidth {
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return 0 }
+
+    $width = 0
+    foreach ($character in $Text.ToCharArray()) {
+        $width += Get-SkillConsoleCharacterDisplayWidth -Character $character
+    }
+    return $width
+}
+
+function Get-SkillConsoleCharacterDisplayWidth {
+    param([Parameter(Mandatory)][char]$Character)
+    $codePoint = [int]$Character
+    $isWide = ($codePoint -ge 0x1100 -and $codePoint -le 0x115F) -or
+        ($codePoint -ge 0x2E80 -and $codePoint -le 0xA4CF) -or
+        ($codePoint -ge 0xAC00 -and $codePoint -le 0xD7A3) -or
+        ($codePoint -ge 0xF900 -and $codePoint -le 0xFAFF) -or
+        ($codePoint -ge 0xFE10 -and $codePoint -le 0xFE6F) -or
+        ($codePoint -ge 0xFF01 -and $codePoint -le 0xFF60) -or
+        ($codePoint -ge 0xFFE0 -and $codePoint -le 0xFFE6)
+    if ($isWide) { return 2 }
+    return 1
+}
+
+function Limit-SkillConsoleText {
+    param(
+        [AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][int]$Width
+    )
+    if ([string]::IsNullOrEmpty($Text) -or $Width -le 0) { return '' }
+
+    $value = [Text.StringBuilder]::new()
+    $usedWidth = 0
+    foreach ($character in $Text.ToCharArray()) {
+        $characterWidth = Get-SkillConsoleCharacterDisplayWidth -Character $character
+        if (($usedWidth + $characterWidth) -gt $Width) { break }
+        [void]$value.Append($character)
+        $usedWidth += $characterWidth
+    }
+    return $value.ToString()
+}
+
+function Format-SkillConsoleColumn {
+    param(
+        [AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][int]$Width
+    )
+
+    $value = if ($null -eq $Text) { '' } else { $Text }
+    while ($value.Length -gt 0 -and (Get-SkillConsoleDisplayWidth -Text $value) -gt $Width) {
+        $value = $value.Substring(0, $value.Length - 1)
+    }
+    return $value + (' ' * [Math]::Max(0, $Width - (Get-SkillConsoleDisplayWidth -Text $value)))
+}
+
 function Get-SkillConsoleRowText {
     param(
         [Parameter(Mandatory)]$Row,
@@ -67,11 +123,16 @@ function Get-SkillConsoleRowText {
     $depth = if ($Row.PSObject.Properties.Name -contains 'Depth') { [int]$Row.Depth } else { 0 }
     $namePrefix = if ($depth -gt 0) { ('    ' * $depth) } else { '' }
     $displayName = $namePrefix + [string]$Row.Package.DisplayName
+    $description = if ($Row.Package -is [System.Collections.IDictionary] -and $Row.Package.Contains('Description')) { [string]$Row.Package['Description'] }
+        elseif ($Row.Package.PSObject.Properties.Name -contains 'Description') { [string]$Row.Package.Description }
+        else { '' }
     $displayState = if ($Row.PSObject.Properties.Name -contains 'DisplayState') { [string]$Row.DisplayState } else { [string]$Row.State }
-    $text = "{0} [{1}] {2,-34} {3,-12} ({4})" -f $prefix, $mark, $displayName, $displayState, $Row.Package.Tool
+    $nameColumn = Format-SkillConsoleColumn -Text $displayName -Width 34
+    $descriptionColumn = Format-SkillConsoleColumn -Text $description -Width 34
+    $stateColumn = Format-SkillConsoleColumn -Text $displayState -Width 12
+    $text = "{0} [{1}] {2} {3} {4} ({5})" -f $prefix, $mark, $nameColumn, $descriptionColumn, $stateColumn, $Row.Package.Tool
     $width = Get-SkillConsoleLineWidth
-    if ($text.Length -gt $width) { return $text.Substring(0, $width) }
-    return $text
+    return Limit-SkillConsoleText -Text $text -Width $width
 }
 
 function Get-SkillConsoleKeysText {
@@ -128,13 +189,13 @@ function Write-SkillConsoleLine {
 
     if (-not (Set-SkillConsolePosition -Row $Row)) { return }
     $width = Get-SkillConsoleLineWidth
-    $value = if ($null -eq $Text) { '' } elseif ($Text.Length -gt $width) { $Text.Substring(0, $width) } else { $Text }
+    $value = Limit-SkillConsoleText -Text $Text -Width $width
     if ($Renderer.VtEnabled) {
         [Console]::Write(([char]27).ToString() + '[2K' + $value)
         return
     }
 
-    $line = if ($value.Length -lt $width) { $value.PadRight($width) } else { $value }
+    $line = $value + (' ' * [Math]::Max(0, $width - (Get-SkillConsoleDisplayWidth -Text $value)))
     [Console]::Write($line)
 }
 
