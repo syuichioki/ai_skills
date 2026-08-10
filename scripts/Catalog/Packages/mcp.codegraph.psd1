@@ -23,9 +23,9 @@
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.codegraph-skill', 'component.codex.codegraph-guidance', 'component.codex.codegraph-mcp')
             Cursor = @('component.common.cursor-guidance', 'component.cursor.codegraph-skill', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp')
-            Antigravity = @('component.antigravity.codegraph-skill', 'component.antigravity.codegraph-mcp')
+            Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-guidance', 'component.antigravity.codegraph-mcp')
         }
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-mcp')
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.common-guidance', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-guidance', 'component.antigravity.codegraph-mcp')
     }
     Components = @(
         @{
@@ -85,6 +85,15 @@
             Kind = 'Directory'
             Source = '.antigravity/skills/codegraph'
             Destination = '.gemini/config/skills/codegraph'
+        }
+        @{
+            Id = 'component.antigravity.codegraph-guidance'
+            DisplayName = 'Antigravity CodeGraph guidance'
+            Kind = 'GuidanceBlock'
+            Source = '.antigravity/GEMINI.md'
+            Destination = '.gemini/GEMINI.md'
+            StartMarker = '<!-- AI_SKILLS_MCP_CODEGRAPH_START -->'
+            EndMarker = '<!-- AI_SKILLS_MCP_CODEGRAPH_END -->'
         }
         @{
             Id = 'component.antigravity.codegraph-mcp'

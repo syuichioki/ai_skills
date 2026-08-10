@@ -16,9 +16,9 @@
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.context7-skill', 'component.codex.context7-guidance', 'component.codex.context7-mcp')
             Cursor = @('component.common.cursor-guidance', 'component.cursor.context7-skill', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp')
-            Antigravity = @('component.antigravity.context7-skill', 'component.antigravity.context7-mcp')
+            Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.context7-skill', 'component.antigravity.context7-guidance', 'component.antigravity.context7-mcp')
         }
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp', 'component.antigravity.context7-skill', 'component.antigravity.context7-mcp')
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp', 'component.antigravity.common-guidance', 'component.antigravity.context7-skill', 'component.antigravity.context7-guidance', 'component.antigravity.context7-mcp')
     }
     Components = @(
         @{
@@ -83,6 +83,15 @@
             Kind = 'Directory'
             Source = '.antigravity/skills/context7'
             Destination = '.gemini/config/skills/context7'
+        }
+        @{
+            Id = 'component.antigravity.context7-guidance'
+            DisplayName = 'Antigravity Context7 guidance'
+            Kind = 'GuidanceBlock'
+            Source = '.antigravity/GEMINI.md'
+            Destination = '.gemini/GEMINI.md'
+            StartMarker = '<!-- AI_SKILLS_MCP_CONTEXT7_START -->'
+            EndMarker = '<!-- AI_SKILLS_MCP_CONTEXT7_END -->'
         }
         @{
             Id = 'component.antigravity.context7-mcp'

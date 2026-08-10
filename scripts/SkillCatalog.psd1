@@ -72,7 +72,7 @@
             DisplayName = 'MCP: Serena'
             Description = 'セマンティックなコード調査・編集'
             Tool = 'MCP'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp', 'component.antigravity.serena-skill', 'component.antigravity.serena-mcp')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp', 'component.antigravity.common-guidance', 'component.antigravity.serena-skill', 'component.antigravity.serena-guidance', 'component.antigravity.serena-mcp')
         }
         @{
             Id = 'mcp.context-mode'
@@ -80,7 +80,7 @@
             DisplayName = 'MCP: Context Mode'
             Description = '大量出力・複数ファイルの解析'
             Tool = 'MCP'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-mcp')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks', 'component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
         }
         @{
             Id = 'mcp.context7'
@@ -88,7 +88,7 @@
             DisplayName = 'MCP: Context7'
             Description = '外部ライブラリの最新ドキュメント'
             Tool = 'MCP'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp', 'component.antigravity.context7-skill', 'component.antigravity.context7-mcp')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp', 'component.antigravity.common-guidance', 'component.antigravity.context7-skill', 'component.antigravity.context7-guidance', 'component.antigravity.context7-mcp')
         }
         @{
             Id = 'mcp.codegraph'
@@ -96,14 +96,14 @@
             DisplayName = 'MCP: CodeGraph'
             Description = '呼出関係・影響範囲の解析'
             Tool = 'MCP'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-mcp')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.common-guidance', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-guidance', 'component.antigravity.codegraph-mcp')
         }
     )
 
     SharedComponentFiles = @(
         @{
             File = 'Catalog/Shared/Common.psd1'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.antigravity.common-guidance')
         }
         @{
             File = 'Catalog/Shared/Wpf.psd1'

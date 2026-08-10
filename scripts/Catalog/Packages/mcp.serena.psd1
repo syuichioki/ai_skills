@@ -23,9 +23,9 @@
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.serena-skill', 'component.codex.serena-guidance', 'component.codex.serena-mcp')
             Cursor = @('component.common.cursor-guidance', 'component.cursor.serena-skill', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp')
-            Antigravity = @('component.antigravity.serena-skill', 'component.antigravity.serena-mcp')
+            Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.serena-skill', 'component.antigravity.serena-guidance', 'component.antigravity.serena-mcp')
         }
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp', 'component.antigravity.serena-skill', 'component.antigravity.serena-mcp')
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.serena-skill', 'component.cursor.serena-skill', 'component.codex.serena-guidance', 'component.cursor.serena-guidance', 'component.cursor.serena-mcp', 'component.codex.serena-mcp', 'component.antigravity.common-guidance', 'component.antigravity.serena-skill', 'component.antigravity.serena-guidance', 'component.antigravity.serena-mcp')
     }
     Components = @(
         @{
@@ -83,6 +83,15 @@
             Kind = 'Directory'
             Source = '.antigravity/skills/serena'
             Destination = '.gemini/config/skills/serena'
+        }
+        @{
+            Id = 'component.antigravity.serena-guidance'
+            DisplayName = 'Antigravity Serena guidance'
+            Kind = 'GuidanceBlock'
+            Source = '.antigravity/GEMINI.md'
+            Destination = '.gemini/GEMINI.md'
+            StartMarker = '<!-- AI_SKILLS_MCP_SERENA_START -->'
+            EndMarker = '<!-- AI_SKILLS_MCP_SERENA_END -->'
         }
         @{
             Id = 'component.antigravity.serena-mcp'

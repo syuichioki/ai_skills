@@ -21,6 +21,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 - `%USERPROFILE%\.cursor\mcp.json` / `hooks.json`（キー単位マージ）
 - `%USERPROFILE%\.gemini\config\skills\serena` / `context-mode` / `context7` / `codegraph`
 - `%USERPROFILE%\.gemini\config\mcp_config.json` 内の管理対象 `mcpServers.*`（キー単位マージ）
+- `%USERPROFILE%\.gemini\GEMINI.md` 内の管理対象 MCP 利用規則（マーカー単位マージ）
 
 既存の同名Skill、Cursorルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。CodexとCursorのグローバル `AGENTS.md` および MCP 設定は全体を上書きせず、管理ブロック / 管理キーだけを追加または更新します。
 
@@ -80,7 +81,7 @@ WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にイ�
 
 MCPは単一の検索順位ではなく、タスクの種類に応じて利用します。利用可能な場合は積極的に使い、未導入または失敗時はスコープを絞ったローカル手段へフォールバックします。
 
-MCP統合は、接続設定、利用判断、操作手順を分離して管理します。Codexの接続設定は`%USERPROFILE%\.codex\config.toml`、Cursorの接続設定は`%USERPROFILE%\.cursor\mcp.json`、Antigravityの接続設定は`%USERPROFILE%\.gemini\config\mcp_config.json`へ管理キー単位でマージされます。利用判断と具体的な初期化・呼び出し手順は各MCPの`skills/<mcp>/SKILL.md`で管理します。Antigravity向けには既存Codex/Cursor用のContext Mode hooksを流用しません。イベントと入出力形式が異なるため、MCP設定と操作Skillだけを導入します。
+MCP統合は、接続設定、利用判断、操作手順を分離して管理します。Codexの接続設定は`%USERPROFILE%\.codex\config.toml`、Cursorの接続設定は`%USERPROFILE%\.cursor\mcp.json`、Antigravityの接続設定は`%USERPROFILE%\.gemini\config\mcp_config.json`へ管理キー単位でマージされます。Antigravityの利用判断は`%USERPROFILE%\.gemini\GEMINI.md`へ共通の MCP 適用ルールとMCPごとの管理ブロックとして追加され、操作手順は各MCPの`skills/<mcp>/SKILL.md`で管理します。Antigravity向けには既存Codex/Cursor用のContext Mode hooksを流用しません。イベントと入出力形式が異なるため、MCP設定・利用規則・操作Skillまでを導入します。
 
 - リポジトリ構造・依存関係・影響範囲: CodeGraph
 - シンボル定義・参照・安全なリネーム: Serena

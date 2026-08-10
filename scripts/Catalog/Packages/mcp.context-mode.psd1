@@ -22,9 +22,9 @@
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.context-mode-skill', 'component.codex.context-mode-guidance', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks')
             Cursor = @('component.common.cursor-guidance', 'component.cursor.context-mode-skill', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks')
-            Antigravity = @('component.antigravity.context-mode-skill', 'component.antigravity.context-mode-mcp')
+            Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
         }
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-mcp')
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks', 'component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
     }
     Components = @(
         @{
@@ -107,6 +107,15 @@
             Kind = 'Directory'
             Source = '.antigravity/skills/context-mode'
             Destination = '.gemini/config/skills/context-mode'
+        }
+        @{
+            Id = 'component.antigravity.context-mode-guidance'
+            DisplayName = 'Antigravity Context Mode guidance'
+            Kind = 'GuidanceBlock'
+            Source = '.antigravity/GEMINI.md'
+            Destination = '.gemini/GEMINI.md'
+            StartMarker = '<!-- AI_SKILLS_MCP_CONTEXT_MODE_START -->'
+            EndMarker = '<!-- AI_SKILLS_MCP_CONTEXT_MODE_END -->'
         }
         @{
             Id = 'component.antigravity.context-mode-mcp'

@@ -599,8 +599,10 @@ function Remove-GuidanceComponent {
 
 function Test-ComponentIsShared {
     param([Parameter(Mandatory)][string]$ComponentId, [Parameter(Mandatory)][string[]]$SelectedPackageIds, [Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target)
-    foreach ($package in @($Catalog.Packages | Where-Object { $SelectedPackageIds -notcontains $_.Id -and (Test-SkillPackageSupportsTarget -Package $_ -Target $Target) -and (Get-SkillPackageComponentIds -Package $_ -Target $Target) -contains $ComponentId })) {
+    foreach ($package in @($Catalog.Packages | Where-Object { $SelectedPackageIds -notcontains $_.Id })) {
         $package = Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $package.Id
+        if (-not (Test-SkillPackageSupportsTarget -Package $package -Target $Target)) { continue }
+        if ((Get-SkillPackageComponentIds -Package $package -Target $Target) -notcontains $ComponentId) { continue }
         $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $Target
         if ($state.State -ne 'NotInstalled') { return $true }
     }

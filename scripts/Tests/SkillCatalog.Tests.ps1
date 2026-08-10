@@ -34,8 +34,8 @@ Describe 'Skill catalog loading' {
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
         @($catalog.Packages).Count | Should Be 11
-        @($catalog.Components).Count | Should Be 53
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 53
+        @($catalog.Components).Count | Should Be 58
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 58
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {
@@ -248,6 +248,9 @@ Describe 'Skill catalog loading' {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
             $antigravityRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
             @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')
+            foreach ($package in @($antigravityRows | ForEach-Object Package)) {
+                @(Get-SkillPackageComponentIds -Package $package -Target Antigravity).Count | Should Be 4
+            }
             $antigravityRows[0].Package.Description | Should Be 'セマンティックなコード調査・編集'
             (Get-SkillConsoleRowText -Row $antigravityRows[0] -Index 0 -Cursor 0 -Marks @{ 'mcp.serena' = 'KeepOrInstall' }) | Should Match 'MCP: Serena\s+セマンティックなコード調査・編集'
             $rowTexts = @($antigravityRows | ForEach-Object -Begin { $index = 0 } -Process {
@@ -321,6 +324,37 @@ Describe 'Skill catalog loading' {
             Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
             $installed = Get-Content -Raw $configPath | ConvertFrom-Json
             $installed.mcpServers.serena.command | Should Be 'uvx'
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'merges and removes only the managed Antigravity GEMINI.md guidance blocks' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-antigravity-guidance-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $guidancePath = Join-Path $destinationRoot '.gemini\GEMINI.md'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $guidancePath) | Out-Null
+            [IO.File]::WriteAllText($guidancePath, "# Existing user rule`n", [Text.UTF8Encoding]::new($false))
+            $packageIds = @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')
+
+            Invoke-SkillManagerOperation -Action Install -PackageIds $packageIds -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            $installed = Get-Content -Raw $guidancePath
+            $installed | Should Match '# Existing user rule'
+            $installed | Should Match 'AI_SKILLS_COMMON_GUIDANCE_(START|END)'
+            foreach ($marker in @('SERENA', 'CONTEXT_MODE', 'CONTEXT7', 'CODEGRAPH')) {
+                $installed | Should Match "AI_SKILLS_MCP_${marker}_START"
+                $installed | Should Match "AI_SKILLS_MCP_${marker}_END"
+            }
+
+            Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.context7') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -NoBackup
+            $removed = Get-Content -Raw $guidancePath
+            $removed | Should Match '# Existing user rule'
+            $removed | Should Match 'AI_SKILLS_COMMON_GUIDANCE_(START|END)'
+            $removed | Should Not Match 'AI_SKILLS_MCP_CONTEXT7_(START|END)'
+            foreach ($marker in @('SERENA', 'CONTEXT_MODE', 'CODEGRAPH')) {
+                $removed | Should Match "AI_SKILLS_MCP_${marker}_START"
+            }
         }
         finally {
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
