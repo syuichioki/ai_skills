@@ -402,6 +402,21 @@ Describe 'Skill catalog loading' {
         }
     }
 
+    It 'uses plugin-owned context-mode for Codex while preserving standalone clients' {
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+        $package = $catalog.PackageById['mcp.context-mode']
+        $codexComponents = @(Get-SkillPackageComponentIds -Package $package -Target Codex)
+        $legacyComponents = @(Get-SkillPackageComponentIds -Package $package)
+        $cursorComponents = @(Get-SkillPackageComponentIds -Package $package -Target Cursor)
+        $antigravityComponents = @(Get-SkillPackageComponentIds -Package $package -Target Antigravity)
+
+        (($codexComponents -join '|')) | Should Not Match 'component\.codex\.context-mode-(mcp|hooks)'
+        (($legacyComponents -join '|')) | Should Not Match 'component\.codex\.context-mode-(mcp|hooks)'
+        (($cursorComponents -join '|')) | Should Match 'component\.cursor\.context-mode-mcp'
+        (($cursorComponents -join '|')) | Should Match 'component\.cursor\.context-mode-hooks'
+        (($antigravityComponents -join '|')) | Should Match 'component\.antigravity\.context-mode-mcp'
+    }
+
     It 'rejects unknown package IDs' {
         $threw = $false
         try { Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -PackageIds @('mcp.not-found') } catch { $threw = $true }

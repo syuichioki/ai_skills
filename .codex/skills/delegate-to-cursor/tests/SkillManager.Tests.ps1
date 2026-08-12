@@ -250,6 +250,24 @@ Describe 'Skill operation transaction rollback' {
 }
 
 Describe 'MCP JsonMerge and TomlTableMerge' {
+    It 'JSON変換で空・1件・複数件・ネストした配列を保持する' {
+        $document = ConvertFrom-JsonHashtable -Json '{"empty":[],"single":["one"],"multiple":["one","two"],"nested":[{"hooks":[{"command":"run"}]}]}'
+
+        ($document['empty'] -is [System.Array]) | Should Be $true
+        @($document['empty']).Count | Should Be 0
+        ($document['single'] -is [System.Array]) | Should Be $true
+        @($document['single']).Count | Should Be 1
+        ($document['multiple'] -is [System.Array]) | Should Be $true
+        @($document['multiple']).Count | Should Be 2
+        ($document['nested'] -is [System.Array]) | Should Be $true
+        ($document['nested'][0]['hooks'] -is [System.Array]) | Should Be $true
+
+        $roundTrip = ConvertTo-PrettyJson -InputObject $document | ConvertFrom-Json
+        ($roundTrip.empty -is [System.Array]) | Should Be $true
+        ($roundTrip.single -is [System.Array]) | Should Be $true
+        ($roundTrip.nested[0].hooks -is [System.Array]) | Should Be $true
+    }
+
     It 'JsonMergeは既存キーを保持しつつ管理キーだけupsertする' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
         $component = $catalog.ComponentById['component.cursor.serena-mcp']
@@ -420,6 +438,8 @@ command = "keep-me"
         $after = Get-SkillComponentState -Component $component -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot
         $after.State | Should Be 'Installed'
         $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
+        ($json.hooks.PreToolUse -is [System.Array]) | Should Be $true
+        ($json.hooks.PreToolUse[0].hooks -is [System.Array]) | Should Be $true
         (@($json.hooks.PreToolUse[0].hooks | ForEach-Object { $_.command }) -contains 'context-mode hook codex pretooluse') | Should Be $true
     }
 }

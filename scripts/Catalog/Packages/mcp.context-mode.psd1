@@ -18,9 +18,9 @@
                 NpmPackage = 'context-mode'
             }
         )
-        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks')
+        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks')
         TargetComponents = @{
-            Codex = @('component.common.codex-guidance', 'component.codex.context-mode-skill', 'component.codex.context-mode-guidance', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks')
+            Codex = @('component.common.codex-guidance', 'component.codex.context-mode-skill', 'component.codex.context-mode-guidance')
             Cursor = @('component.common.cursor-guidance', 'component.cursor.context-mode-skill', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks')
             Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
         }

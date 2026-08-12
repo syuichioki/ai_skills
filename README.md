@@ -104,7 +104,7 @@ Context7 はユーザー環境変数 `CONTEXT7_API_KEY` が必要です（リポ
 
 ### Context Mode（Codex hooks）
 
-Codex で Context Mode の hook ルーティングを有効にする場合、`%USERPROFILE%\.codex\config.toml` で `[features] hooks = true`（環境により `plugin_hooks` も）を確認してください。MCP エントリと `hooks.json` はパッケージ導入時にマージされます。
+Codex では有効化済みの Context Mode プラグインを MCP と hooks の唯一の管理元にします。`%USERPROFILE%\.codex\config.toml` で `[features] hooks = true`（環境により `plugin_hooks` も）を確認してください。Codex 向けパッケージ導入では Skill とガイダンスだけを同期し、standalone の `mcp_servers.context-mode` と `%USERPROFILE%\.codex\hooks.json` は追加しません。Cursor と Antigravity は従来どおりパッケージ管理の standalone 構成を使用します。
 
 ### 導入後の確認
 

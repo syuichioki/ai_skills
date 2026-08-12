@@ -21,7 +21,7 @@ function ConvertTo-OrderedHashtableFromObject {
         foreach ($item in $InputObject) {
             $list += ,(ConvertTo-OrderedHashtableFromObject -InputObject $item)
         }
-        return $list
+        return ,$list
     }
     return $InputObject
 }
