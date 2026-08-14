@@ -19,6 +19,7 @@
 Use an available MCP actively when the task matches its purpose. Do not invoke an unavailable MCP, and use a scoped local fallback when the preferred tool is unavailable or fails.
 
 - Use CodeGraph for repository-wide structure, dependency relationships, execution paths, callers/callees, and impact analysis when the repository is indexed.
+- For PowerShell (`.ps1`, `.psm1`, `.psd1`), use Serena as the primary semantic tool. CodeGraph has no PowerShell language and cannot index those files via configuration.
 - Use Serena for semantic navigation, symbol definitions and references, safe renames, and symbol-level edits.
 - Use Context Mode for multi-file analysis, large logs, large tool outputs, or fetch results that would otherwise flood the context.
 - Use Context7 for current, version-specific documentation for external libraries, frameworks, SDKs, and APIs. Do not use it to explore this repository's own source.

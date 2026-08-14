@@ -103,6 +103,7 @@ Detailed WPF implementation rules are maintained in `.cursor/rules/wpf-developme
 Use Serena when semantic navigation, symbol definitions or references, safe renames, or bounded symbol-level edits are needed, including when an Implementation Brief disagrees with the current structure.
 
 - Prefer CodeGraph for repository-wide callers, callees, dependency relationships, and impact analysis when it is indexed.
+- For PowerShell (`.ps1`, `.psm1`, `.psd1`), use Serena as the primary semantic tool. Do not wait for CodeGraph.
 - Use Serena alongside CodeGraph when symbol-level context or safe reference updates are needed.
 - For additions or changes to API/client contracts, types, or referenced symbols, before editing use Serena to confirm the relevant declaration and references. In the work report, state the actual Serena operations and findings; if no semantic query succeeds, report the reason and the scoped fallback.
 - If Serena is unavailable or fails, use scoped local navigation and preserve the current source as authoritative.
@@ -139,6 +140,7 @@ Use CodeGraph first when repository-wide structure, dependency relationships, ca
 - If `.codegraph` is missing, run `codegraph init` before using CodeGraph.
 - After substantive code edits, run `codegraph sync`.
 - Prefer it before broad multi-file searches for repository structure and call-flow questions.
+- Do not use CodeGraph for PowerShell (`.ps1`, `.psm1`, `.psd1`); it has no PowerShell language. Use Serena instead.
 - Use Serena alongside it when symbol-level navigation or safe reference updates are needed.
 - If CodeGraph is unavailable, stale, or fails, fall back to Serena or scoped local search.
 - Do not use it for third-party documentation; use Context7 instead.

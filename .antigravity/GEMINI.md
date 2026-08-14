@@ -4,6 +4,7 @@
 Use Serena for semantic code navigation, symbol definitions or references, safe renames, and bounded structural edits.
 
 - Activate the current repository before symbol investigation.
+- For PowerShell (`.ps1`, `.psm1`, `.psd1`), use Serena as the primary semantic tool. Do not wait for CodeGraph.
 - Prefer Serena for symbol-level context; use CodeGraph for repository-wide call paths and impact analysis when an index is available.
 - Prefer the current source and compiler or test results if semantic indexes are stale.
 - Fall back to focused local navigation when Serena is unavailable or cannot index the language.
@@ -36,6 +37,7 @@ Use Context7 for current, version-specific documentation of external libraries, 
 Use CodeGraph for repository-wide structure, dependency relationships, callers, callees, symbol paths, and impact analysis when the target repository is indexed.
 
 - Check for an existing `.codegraph` index before using CodeGraph.
+- Do not use CodeGraph for PowerShell (`.ps1`, `.psm1`, `.psd1`); it has no PowerShell language. Use Serena instead.
 - Use Serena alongside CodeGraph when symbol-level navigation or safe reference updates are needed.
 - Do not initialize a missing index without user approval; use Serena or focused local search instead.
 - After substantive edits, synchronize an existing index when the project workflow permits it.

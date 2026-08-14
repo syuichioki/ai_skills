@@ -22,5 +22,6 @@ description: Use CodeGraph MCP for callers/callees, impact analysis, and symbol 
 
 ## Boundaries
 
+- Do not use CodeGraph for PowerShell (`.ps1`, `.psm1`, `.psd1`); it has no PowerShell language. Use Serena instead.
 - Do not use CodeGraph for third-party library documentation; use Context7.
 - Do not use it as a substitute for large-output processing; use Context Mode.

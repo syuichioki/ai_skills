@@ -21,6 +21,7 @@ description: Use Serena MCP for semantic code navigation, safe renames, and symb
 
 - Start class, method, property, or reference investigation with the relevant `find_symbol`, `get_symbols_overview`, or `find_referencing_symbols` call; use more than one when the question requires definitions and references.
 - Prefer CodeGraph for repository-wide callers, callees, dependency relationships, and impact analysis when it is indexed, then use Serena for symbol-level details or safe reference updates.
+- For PowerShell (`.ps1`, `.psm1`, `.psd1`), use Serena as the primary semantic tool. Do not wait for CodeGraph.
 - Use Serena symbol operations for definitions, references, bounded safe renames, and symbol-level edits.
 - Read only relevant Serena memories; treat current source and configuration as authoritative.
 - Persist only confirmed, long-lived architecture, directory, naming, and build/test information.
