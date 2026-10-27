@@ -299,6 +299,8 @@ Describe 'Skill catalog loading' {
             $installed = Get-Content -Raw $configPath | ConvertFrom-Json
             $installed.mcpServers.custom.command | Should Be 'custom-server'
             $installed.mcpServers.serena.command | Should Be 'uvx'
+            (@($installed.mcpServers.serena.args)[0]) | Should Be '--python'
+            (@($installed.mcpServers.serena.args)[1]) | Should Be '3.13'
 
             Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -NoBackup
             $removed = Get-Content -Raw $configPath | ConvertFrom-Json
@@ -324,6 +326,8 @@ Describe 'Skill catalog loading' {
             Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
             $installed = Get-Content -Raw $configPath | ConvertFrom-Json
             $installed.mcpServers.serena.command | Should Be 'uvx'
+            (@($installed.mcpServers.serena.args)[0]) | Should Be '--python'
+            (@($installed.mcpServers.serena.args)[1]) | Should Be '3.13'
         }
         finally {
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }

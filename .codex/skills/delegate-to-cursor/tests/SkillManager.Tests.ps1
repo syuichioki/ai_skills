@@ -346,9 +346,13 @@ command = `"keep-me`"
         $cursorMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.cursor\mcp.json') | ConvertFrom-Json
         $cursorMcp.mcpServers.serena.command | Should Be 'uvx'
         $cursorMcp.mcpServers.serena.timeout | Should Be 90
+        (@($cursorMcp.mcpServers.serena.args)[0]) | Should Be '--python'
+        (@($cursorMcp.mcpServers.serena.args)[1]) | Should Be '3.13'
         $codexMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.codex\config.toml')
         $codexMcp | Should Match 'mcp_servers\.serena'
         $codexMcp | Should Match 'startup_timeout_sec\s*=\s*90'
+        $codexMcp | Should Match '--python'
+        $codexMcp | Should Match '3\.13'
         $codexMcp | Should Match '--project-from-cwd'
         $codexMcp | Should Match '--open-web-dashboard'
         $codexMcp | Should Match 'false'
