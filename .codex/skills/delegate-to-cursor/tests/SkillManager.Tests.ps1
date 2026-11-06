@@ -151,6 +151,32 @@ Describe 'Individual Skill operations' {
         (Get-SkillComponentState -Component (Get-SkillCatalogModel -RepositoryRoot $repositoryRoot).ComponentById['component.codex.wpf-polish'] -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot).State | Should Be 'Changed'
     }
 
+    It 'delegate-to-cursorのアンインストールで空のサブフォルダーまで削除する' {
+        $destinationRoot = Join-Path $TestDrive 'delegate-uninstall'
+        $skillPath = Join-Path $destinationRoot '.codex\skills\delegate-to-cursor'
+        $source = Join-Path $repositoryRoot '.codex\skills\delegate-to-cursor'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skillPath) | Out-Null
+        Copy-Item -LiteralPath $source -Destination $skillPath -Recurse
+        New-Item -ItemType Directory -Path (Join-Path $skillPath 'scripts\empty\nested') -Force | Out-Null
+
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -NoBackup
+
+        (Test-Path -LiteralPath $skillPath) | Should Be $false
+    }
+
+    It '再アンインストールで空フォルダーを削除しユーザー追加ファイルを保持する' {
+        $destinationRoot = Join-Path $TestDrive 'delegate-uninstall-retry'
+        $skillPath = Join-Path $destinationRoot '.codex\skills\delegate-to-cursor'
+        $localFile = Join-Path $skillPath 'tests\local.txt'
+        New-Item -ItemType Directory -Force -Path (Join-Path $skillPath 'scripts\empty'), (Split-Path -Parent $localFile) | Out-Null
+        Set-Content -LiteralPath $localFile -Value 'keep this file'
+
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -Force -NoBackup
+
+        (Test-Path -LiteralPath (Join-Path $skillPath 'scripts')) | Should Be $false
+        (Get-Content -LiteralPath $localFile) | Should Be 'keep this file'
+    }
+
     It '共有WPFガイダンスを関連Skillの残存中は削除しない' {
         $destinationRoot = Join-Path $TestDrive 'shared'
         Invoke-SkillManagerOperation -Action Install -PackageIds @('codex.wpf-app-design', 'codex.wpf-polish') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup

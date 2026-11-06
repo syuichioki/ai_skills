@@ -552,6 +552,20 @@ function Remove-ManagedDirectoryContents {
     }
 }
 
+function Remove-EmptySkillDirectories {
+    param([Parameter(Mandatory)][IO.DirectoryInfo]$Directory)
+    if ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+
+    foreach ($child in Get-ChildItem -LiteralPath $Directory.FullName -Directory -Force) {
+        Remove-EmptySkillDirectories -Directory $child
+    }
+
+    if (-not (Get-ChildItem -LiteralPath $Directory.FullName -Force | Select-Object -First 1)) {
+        # Non-recursive deletion refuses to remove files added after the emptiness check.
+        $Directory.Delete()
+    }
+}
+
 function Publish-DelegateTools {
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][hashtable]$Component)
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK 10 is required to publish CursorDelegate.' }
@@ -655,10 +669,7 @@ function Remove-SkillComponentContent {
     }
 
     if (Test-Path -LiteralPath $Result.Path -PathType Container) {
-        $remaining = @(Get-ChildItem -LiteralPath $Result.Path -Force -ErrorAction SilentlyContinue)
-        if ($remaining.Count -eq 0) {
-            Remove-Item -LiteralPath $Result.Path -Force
-        }
+        Remove-EmptySkillDirectories -Directory (Get-Item -LiteralPath $Result.Path -Force)
     }
 }
 
