@@ -56,7 +56,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で、MCP JSON/TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
 
-利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、任意導入のWPF視覚確認アドオン、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
+利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、任意導入のWPF視覚確認アドオンとCodex向けModern Web Guidance、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
 
 WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にインデント表示されます。アドオンを選択すると対応する`wpf-polish`も導入計画へ自動的に含まれますが、`wpf-polish`だけを選択してもアドオンは導入されません。通常の全体同期では任意項目として除外されます。
 
@@ -66,6 +66,12 @@ WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にイ�
 
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
   -Action Install -SkillId cursor.wpf-polish.visual-check
+```
+
+Codex向けModern Web Guidanceは、HTML・CSS・ブラウザー API の設計や互換性を調べるための任意スキルです。公式 CLI v1.0.0 の実行には Node.js 22 以上が必要です。CLI を呼び出すシェル内でテレメトリを無効化します。
+
+```powershell
+.\scripts\Manage-Skills.ps1 -Action Install -SkillId codex.modern-web-guidance
 ```
 
 ## MCP 開発ツール（素の Windows 向け）

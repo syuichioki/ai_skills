@@ -4,9 +4,10 @@ $repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Describe 'Skill catalog loading' {
     It 'keeps the package index complete and unique' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
-        @($index.Packages).Count | Should Be 11
-        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 11
+        @($index.Packages).Count | Should Be 12
+        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 12
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
+        $index.PackageById['codex.modern-web-guidance'].Optional | Should Be $true
     }
 
     It 'loads the catalog in Windows PowerShell when it contains Japanese descriptions' {
@@ -17,7 +18,7 @@ Describe 'Skill catalog loading' {
 
         $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
         $LASTEXITCODE | Should Be 0
-        (@($output) -join "`n") | Should Match '^11$'
+        (@($output) -join "`n") | Should Match '^12$'
     }
 
     It 'supports Antigravity WhatIf in Windows PowerShell' {
@@ -33,9 +34,9 @@ Describe 'Skill catalog loading' {
 
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
-        @($catalog.Packages).Count | Should Be 11
-        @($catalog.Components).Count | Should Be 58
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 58
+        @($catalog.Packages).Count | Should Be 12
+        @($catalog.Components).Count | Should Be 59
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 59
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {

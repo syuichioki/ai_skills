@@ -40,6 +40,15 @@
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-visual-check', 'component.codex.wpf-polish-addon-guidance')
         }
         @{
+            Id = 'codex.modern-web-guidance'
+            File = 'Catalog/Packages/codex.modern-web-guidance.psd1'
+            DisplayName = 'Codex: modern-web-guidance'
+            Description = 'HTML・CSS・ブラウザー API の設計ガイド'
+            Tool = 'Codex'
+            Optional = $true
+            Components = @('component.codex.modern-web-guidance')
+        }
+        @{
             Id = 'cursor.wpf-app-design'
             File = 'Catalog/Packages/cursor.wpf-app-design.psd1'
             DisplayName = 'Cursor: wpf-app-design'
