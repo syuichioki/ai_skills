@@ -387,6 +387,13 @@ command = `"keep-me`"
         $cursorArgs[[array]::IndexOf($cursorArgs, '--context') + 1] | Should Be 'claude-code'
         $cursorArgs[[array]::IndexOf($cursorArgs, '--open-web-dashboard') + 1] | Should Be 'false'
         ($cursorArgs -contains '${workspaceFolder}') | Should Be $false
+
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -NoBackup -SkipBootstrap
+        $antigravityMcp = Get-Content -Raw -LiteralPath (Join-Path $destinationRoot '.gemini\config\mcp_config.json') | ConvertFrom-Json
+        $antigravityArgs = @($antigravityMcp.mcpServers.serena.args)
+        $contextIndex = [array]::IndexOf($antigravityArgs, '--context')
+        ($contextIndex -ge 0) | Should Be $true
+        $antigravityArgs[$contextIndex + 1] | Should Be 'antigravity'
     }
 
     It '4つのMCP接続設定をJSON/TOMLへ個別に挿入・削除できる' {
@@ -503,7 +510,7 @@ Describe 'MCP responsibility separation' {
     It 'Codex and Cursor skills contain the operation procedures' {
         $requiredByMcp = @{
             serena = @('initial_instructions', 'serena project index', 'get_current_config', 'activate_project', 'find_symbol', 'get_symbols_overview', 'find_referencing_symbols')
-            'context-mode' = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
+            'context-mode' = @('ctx_execute', 'ctx_search', 'ctx_index')
             context7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
             codegraph = @('codegraph init', 'codegraph sync', 'codegraph_explore')
         }
@@ -523,6 +530,12 @@ Describe 'MCP responsibility separation' {
                 $codexSkill | Should Match 'Edit tool priority for Codex'
                 $cursorSkill | Should Match 'Edit tool priority for Cursor'
                 $cursorSkill | Should Not Be $codexSkill
+            }
+            elseif ($mcpName -eq 'context-mode') {
+                $codexSkill | Should Match '`ctx_batch`'
+                $codexSkill | Should Not Match 'ctx_batch_execute|ctx_execute_file|ctx_fetch_and_index'
+                $cursorSkill | Should Match '`ctx_batch_execute`'
+                $cursorSkill | Should Match '`ctx_execute_file`'
             }
             else {
                 $cursorSkill | Should Be $codexSkill

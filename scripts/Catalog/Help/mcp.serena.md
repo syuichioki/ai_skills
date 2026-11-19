@@ -43,6 +43,7 @@ Serenaの機能は両クライアントに配布されますが、ローカル�
 - `uv` / `uvx` と Git が必要（不足時はブートストラップで導入される場合あり）
 - Codex / Cursor / Antigravity は `uvx --python 3.13` で起動する。PyYAML 6.0.2 には Python 3.14 向けの Windows wheel がなく、既定の 3.14 ではソースコンパイルに Microsoft Visual C++ が必要になるため
 - Cursor は作業ディレクトリからプロジェクトを決める `--project-from-cwd` で起動し、`--open-web-dashboard false` で起動時のダッシュボード画面を開かない。廃止された context 名 `ide-assistant` は `claude-code` を使う
+- Antigravity は `--context antigravity` で起動する。最初のチャットで Serena に対象プロジェクトを有効化させる
 - 言語サーバの起動やインデックスに時間がかかることがある
 - 言語／プロジェクトによっては LSP の精度にばらつきがある
 - リポジトリ外ドキュメントや外部ライブラリ API の正本にはならない（Context7 の領域）

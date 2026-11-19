@@ -106,7 +106,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 ### Context7 API キー
 
-Context7 はユーザー環境変数 `CONTEXT7_API_KEY` が必要です（リポジトリや設定ファイルに秘密情報は書きません）。キー設定後に Codex / Cursor を再起動してください。
+このリポジトリが配布する Context7 設定は、ローカルの npm 版 MCP を起動します。API キーで認証する場合は、ユーザー環境変数 `CONTEXT7_API_KEY` に設定してからクライアントを再起動してください。キーはリポジトリや設定ファイルに書きません。クライアントに [公式の OAuth 連携](https://context7.com/docs/installation) を設定済みの場合は、クライアントからサインインでき、API キーは不要です。
 
 ### Context Mode（Codex hooks）
 

@@ -8,17 +8,16 @@ Context Mode は、大きなログ・コマンド出力・複数ファイル／W
 
 このパッケージは次を導入します。
 
-- Codex / Cursor 双方の `context-mode` skill
-- Cursor / Codex の MCP 設定と hooks
+- Codex / Cursor / Antigravity 向けの `context-mode` Skill とガイダンス
+- Cursor / Antigravity の MCP 設定と Cursor のフック。Codex の MCP とフックは有効化済みのプラグインが管理
 - Cursor 向け rule（`context-mode.mdc`）
-- AGENTS 案内
 
 主なツール例:
 
-- `ctx_execute` / `ctx_batch_execute`: 大きなコマンド出力から答えを導出
-- `ctx_execute_file`: 巨大ファイルを全文返さずに分析
+- `ctx_execute`: 大きなコマンド出力から答えを導出
+- Codex プラグイン（2.x）では `ctx_batch` で複数コマンドをまとめ、単一ファイルの分析には `ctx_execute` の `file` 引数を使う
+- 単独で導入した npm 版（1.x）では `ctx_batch_execute` と `ctx_execute_file` を使う。実際に公開されているツール名を確認する
 - `ctx_index` / `ctx_search`: 索引化して後から関連箇所を検索
-- `ctx_fetch_and_index`: Web 文書の取得と索引
 
 小さな単一ファイル読みや単純なリポジトリ検索には無理に使わず、CodeGraph / Serena / 通常のシェルへ任せます。
 
@@ -31,7 +30,7 @@ Context Mode は、大きなログ・コマンド出力・複数ファイル／W
 
 ## AIの内部動作の留意事項
 
-- Node.js と `context-mode` npm パッケージが必要
+- Cursor / Antigravity の単独構成には Node.js と `context-mode` npm パッケージが必要
 - 小さな作業に使うと手順が増えて逆に遅くなる
 - CPU 負荷の高いビルド／テストは並列度に注意が必要
 - リポジトリ記号の正確な関係追跡は Serena / CodeGraph の方が向く
@@ -39,9 +38,8 @@ Context Mode は、大きなログ・コマンド出力・複数ファイル／W
 
 ## 前提条件
 
-- Node.js
-- npm で導入される `context-mode`
-- Codex および／または Cursor
+- Codex では有効化済みの Context Mode プラグイン
+- Cursor / Antigravity では Node.js と npm で導入される `context-mode`
 
 ## 向いている用途 / 向いていない用途
 
