@@ -18,14 +18,24 @@ Describe 'Skill catalog and state inspection' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
     }
 
-    It 'Codex/Cursorの利用者向けSkillを列挙できる' {
-        @($catalog.Packages).Count | Should Be 9
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'codex.wpf-app-design') | Should Be $true
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'cursor.wpf-polish') | Should Be $true
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.serena') | Should Be $true
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.context-mode') | Should Be $true
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.context7') | Should Be $true
-        (@($catalog.Packages | ForEach-Object { $_.Id }) -contains 'mcp.codegraph') | Should Be $true
+    It '配布対象のSkillとMCPをIDで列挙できる' {
+        $packageIds = @($catalog.Packages | ForEach-Object { $_.Id })
+        foreach ($expectedId in @(
+            'codex.delegate-to-cursor'
+            'codex.modern-web-guidance'
+            'codex.wpf-app-design'
+            'codex.wpf-polish'
+            'codex.wpf-polish.visual-check'
+            'cursor.wpf-app-design'
+            'cursor.wpf-polish'
+            'cursor.wpf-polish.visual-check'
+            'mcp.serena'
+            'mcp.context-mode'
+            'mcp.context7'
+            'mcp.codegraph'
+        )) {
+            ($packageIds -contains $expectedId) | Should Be $true
+        }
     }
 
     It 'Skillの欠落、完全一致、余分なファイルを判定できる' {
@@ -485,12 +495,12 @@ command = "keep-me"
 }
 
 Describe 'MCP responsibility separation' {
-    It 'AGENTS blocks contain routing policy but no operation commands' {
+    It 'AGENTS blocks keep tool procedures in skills and allow CodeGraph index guidance' {
         $forbiddenByMcp = @{
             SERENA = @('serena project index', 'activate_project', 'get_current_config', 'find_symbol')
             CONTEXT_MODE = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
             CONTEXT7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
-            CODEGRAPH = @('codegraph init', 'codegraph sync', 'codegraph_explore')
+            CODEGRAPH = @('codegraph_explore')
         }
 
         foreach ($agentsPath in @(
