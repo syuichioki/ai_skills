@@ -382,8 +382,11 @@ command = `"keep-me`"
         $codexMcp | Should Match '--project-from-cwd'
         $codexMcp | Should Match '--open-web-dashboard'
         $codexMcp | Should Match 'false'
-        (@($cursorMcp.mcpServers.serena.args) -contains '--project-from-cwd') | Should Be $false
-        (@($cursorMcp.mcpServers.serena.args) -contains '--open-web-dashboard') | Should Be $false
+        $cursorArgs = @($cursorMcp.mcpServers.serena.args)
+        ($cursorArgs -contains '--project-from-cwd') | Should Be $true
+        $cursorArgs[[array]::IndexOf($cursorArgs, '--context') + 1] | Should Be 'claude-code'
+        $cursorArgs[[array]::IndexOf($cursorArgs, '--open-web-dashboard') + 1] | Should Be 'false'
+        ($cursorArgs -contains '${workspaceFolder}') | Should Be $false
     }
 
     It '4つのMCP接続設定をJSON/TOMLへ個別に挿入・削除できる' {
