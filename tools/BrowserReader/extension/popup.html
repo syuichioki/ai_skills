@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Skills Browser Reader</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <h1>Browser Reader</h1>
+    <button type="button" id="open-options" class="link-btn">設定</button>
+  </header>
+
+  <section class="status-card" aria-label="接続状態">
+    <div class="status-row">
+      <span id="conn-dot" class="dot" aria-hidden="true"></span>
+      <strong id="conn-label">確認中...</strong>
+      <button type="button" id="btn-reconnect" class="small-btn">再接続</button>
+    </div>
+    <p id="conn-detail" class="muted"></p>
+  </section>
+
+  <section class="active-card" aria-label="現在のタブ">
+    <p id="active-title" class="active-title">-</p>
+    <p id="active-url" class="muted active-url"></p>
+    <button type="button" id="btn-toggle-share" class="primary-btn" disabled>このタブを AI に共有</button>
+  </section>
+
+  <section class="list-section" aria-label="管理中のタブ">
+    <h2>共有中 / 確認待ちのタブ</h2>
+    <p id="empty-tabs" class="muted">共有中のタブはありません。</p>
+    <ul id="tab-list" class="tab-list"></ul>
+  </section>
+
+  <p id="popup-error" class="error-msg" role="alert" hidden></p>
+</body>
+</html>

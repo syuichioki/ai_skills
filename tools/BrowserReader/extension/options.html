@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Skills Browser Reader 設定</title>
+  <link rel="stylesheet" href="options.css">
+  <script src="policy.js" defer></script>
+  <script src="options.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <h1>AI Skills Browser Reader 設定</h1>
+    <p class="lead">
+      Cloudflare 通過後やログイン済みの<strong>特定の数ページ</strong>を、読み取り専用で AI（MCP）に共有するための拡張機能です。
+    </p>
+
+    <section class="card">
+      <h2>自動許可ドメイン</h2>
+      <p class="hint">ここに登録したドメインは、AI が新規タブで開いた際に確認バーなしで自動許可されます（<code>*.example.com</code> 可）。</p>
+      <div class="inline-form">
+        <input type="text" id="auto-allow-input" placeholder="例: syosetu.org / *.docs.example.com">
+        <button type="button" id="btn-add-allow" class="primary-btn">追加</button>
+      </div>
+      <p id="auto-allow-empty" class="hint">登録されている自動許可ドメインはありません。</p>
+      <ul id="auto-allow-list" class="domain-list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>拒否ドメイン（常にブロック）</h2>
+      <p class="hint">機密サイトなど、AI からのオープンも手動共有も拒否するドメインです。</p>
+      <div class="inline-form">
+        <input type="text" id="deny-input" placeholder="例: mail.example.com">
+        <button type="button" id="btn-add-deny" class="secondary-btn">追加</button>
+        <button type="button" id="btn-reset-deny" class="secondary-btn">既定に戻す</button>
+      </div>
+      <ul id="deny-list" class="domain-list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>安全制限</h2>
+      <label class="field">
+        <span>AI が同時に開けるタブ上限（1〜10、既定 3）</span>
+        <input type="number" id="max-ai-tabs" min="1" max="10" step="1">
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>ローカルブリッジ接続</h2>
+      <p id="config-status" class="hint"></p>
+      <label class="field">
+        <span>ポート上書き（空欄なら config.local.json を使用）</span>
+        <input type="number" id="port-override" min="1" max="65535" placeholder="例: 17823">
+      </label>
+      <label class="field">
+        <span>トークン上書き（空欄なら config.local.json を使用）</span>
+        <input type="password" id="token-override" placeholder="自動連携時は空欄のままで問題ありません">
+      </label>
+    </section>
+
+    <div class="footer-actions">
+      <button type="button" id="btn-save" class="primary-btn">設定を保存</button>
+      <span id="status-msg" class="status-msg" role="status"></span>
+    </div>
+  </main>
+</body>
+</html>

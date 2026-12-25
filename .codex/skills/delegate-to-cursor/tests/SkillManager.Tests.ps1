@@ -33,6 +33,7 @@ Describe 'Skill catalog and state inspection' {
             'mcp.context-mode'
             'mcp.context7'
             'mcp.codegraph'
+            'mcp.browser-reader'
         )) {
             ($packageIds -contains $expectedId) | Should Be $true
         }
@@ -501,6 +502,7 @@ Describe 'MCP responsibility separation' {
             CONTEXT_MODE = @('ctx_execute', 'ctx_batch_execute', 'ctx_execute_file', 'ctx_search', 'ctx_index')
             CONTEXT7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
             CODEGRAPH = @('codegraph_explore')
+            BROWSER_READER = @('browser_open_url', 'browser_inspect_dom', 'browser_query_elements', 'browser_get_text')
         }
 
         foreach ($agentsPath in @(
@@ -523,6 +525,7 @@ Describe 'MCP responsibility separation' {
             'context-mode' = @('ctx_execute', 'ctx_search', 'ctx_index')
             context7 = @('CONTEXT7_API_KEY', 'resolve-library-id', 'query-docs')
             codegraph = @('codegraph init', 'codegraph sync', 'codegraph_explore')
+            'browser-reader' = @('browser_open_url', 'browser_inspect_dom', 'browser_query_elements', 'browser_get_text', 'needs_human_verification')
         }
 
         foreach ($mcpName in $requiredByMcp.Keys) {
@@ -563,6 +566,11 @@ Describe 'MCP responsibility separation' {
         $context7Rule | Should Match '\.cursor/AGENTS\.md'
         $context7Rule | Should Match '\.cursor/skills/context7/SKILL\.md'
         $context7Rule | Should Not Match 'CONTEXT7_API_KEY|resolve-library-id|query-docs'
+
+        $browserReaderRule = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot '.cursor\rules\browser-reader.mdc')
+        $browserReaderRule | Should Match '\.cursor/AGENTS\.md'
+        $browserReaderRule | Should Match '\.cursor/skills/browser-reader/SKILL\.md'
+        $browserReaderRule | Should Not Match 'browser_open_url|browser_inspect_dom|browser_query_elements|browser_get_text'
     }
 }
 

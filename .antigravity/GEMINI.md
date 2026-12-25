@@ -42,3 +42,14 @@ Use CodeGraph for repository-wide structure, dependency relationships, callers, 
 - Do not initialize a missing index without user approval; use Serena or focused local search instead.
 - After substantive edits, synchronize an existing index when the project workflow permits it.
 <!-- AI_SKILLS_MCP_CODEGRAPH_END -->
+
+<!-- AI_SKILLS_MCP_BROWSER_READER_START -->
+## MCP: Browser Reader
+
+Use Browser Reader only when reading a small number of specific pages (typically 1-3) in the user's real Chrome or Edge browser is required, such as Cloudflare-gated pages or live authenticated/extension-modified DOM inspection.
+
+- Never use Browser Reader for broad, bulk, or exhaustive data collection, site crawling, or multi-page scraping.
+- It is strictly read-only for page content; do not expect click or form-input actions.
+- When human verification or a first-time domain consent bar is reported, stop immediately and ask the user to complete the action in the browser. Never loop or attempt to bypass challenges.
+- Prefer standard HTTP/fetch tools or Context7 when the page is freely accessible without a real browser.
+<!-- AI_SKILLS_MCP_BROWSER_READER_END -->

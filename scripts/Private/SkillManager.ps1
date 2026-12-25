@@ -15,6 +15,9 @@ if (-not (Get-Command Get-SkillCatalogModel -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command New-SkillConsoleRenderer -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'ConsoleRenderer.ps1')
 }
+if (-not (Get-Command Initialize-BrowserReaderRuntime -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'BrowserReaderSetup.ps1')
+}
 
 function Get-Sha256ForBytes {
     param([Parameter(Mandatory)][byte[]]$Bytes)
@@ -53,12 +56,22 @@ function Get-PortableRelativePath {
 }
 
 function Get-RelativeFileManifest {
-    param([Parameter(Mandatory)][string]$Root)
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [string[]]$IgnoreFiles = @()
+    )
     $result = @{}
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return $result }
+    $ignored = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($ignore in @($IgnoreFiles)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$ignore)) {
+            [void]$ignored.Add(([string]$ignore).Replace('\', '/'))
+        }
+    }
     foreach ($file in @(Get-ChildItem -LiteralPath $Root -File -Recurse -Force)) {
         $relative = Get-PortableRelativePath -Root $Root -Path $file.FullName
         $relative = $relative.Replace('\', '/')
+        if ($ignored.Contains($relative)) { continue }
         $result[$relative] = Get-FileSha256 -Path $file.FullName
     }
     return $result
@@ -125,9 +138,15 @@ function Get-SkillComponentState {
             $destination = Join-Path $DestinationRoot $Component.Destination
             if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Required source directory was not found: $source" }
             if (-not (Test-Path -LiteralPath $destination -PathType Container)) { return [pscustomobject]@{ State = 'NotInstalled'; Path = $destination } }
-            $expected = Get-RelativeFileManifest -Root $source
-            $actual = Get-RelativeFileManifest -Root $destination
+            $ignoreFiles = if ($Component.ContainsKey('IgnoreFiles')) { @($Component.IgnoreFiles) } else { @() }
+            $expected = Get-RelativeFileManifest -Root $source -IgnoreFiles $ignoreFiles
+            $actual = Get-RelativeFileManifest -Root $destination -IgnoreFiles $ignoreFiles
             $state = if (Test-ManifestEqual -Expected $expected -Actual $actual) { 'Installed' } else { 'Changed' }
+            if (($state -eq 'Installed') -and $Component.ContainsKey('RequireBrowserReaderRuntime') -and [bool]$Component.RequireBrowserReaderRuntime) {
+                if (-not (Test-BrowserReaderRuntimeConfigValid -DestinationRoot $DestinationRoot)) {
+                    $state = 'MissingRuntime'
+                }
+            }
             return [pscustomobject]@{ State = $state; Path = $destination; Expected = $expected; Actual = $actual }
         }
         'File' {
@@ -170,8 +189,11 @@ function Get-SkillPackageState {
         [pscustomobject]@{ Component = $component; Result = Get-SkillComponentState -Component $component -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot }
     }
     $stateNames = @($states.Result.State)
+    $ownStates = @($states | Where-Object { -not $Catalog.SharedComponentIds.Contains([string]$_.Component.Id) })
+    $allOwnNotInstalled = ($ownStates.Count -gt 0) -and (@($ownStates | Where-Object { $_.Result.State -ne 'NotInstalled' }).Count -eq 0)
     $state = if (@($stateNames | Where-Object { $_ -eq 'Corrupt' }).Count) { 'Corrupt' }
-        elseif (@($stateNames | Where-Object { $_ -eq 'Changed' -or $_ -eq 'Partial' }).Count) { 'Changed' }
+        elseif ($allOwnNotInstalled) { 'NotInstalled' }
+        elseif (@($stateNames | Where-Object { $_ -eq 'Changed' -or $_ -eq 'Partial' -or $_ -eq 'MissingRuntime' }).Count) { 'Changed' }
         elseif (@($stateNames | Where-Object { $_ -eq 'Legacy' }).Count) { 'Legacy' }
         elseif (@($stateNames | Where-Object { $_ -eq 'Installed' }).Count -eq $stateNames.Count) { 'Installed' }
         else { 'NotInstalled' }
@@ -620,6 +642,35 @@ function Test-ComponentIsShared {
         $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $Target
         if ($state.State -ne 'NotInstalled') { return $true }
     }
+
+    # -Target 指定での Uninstall 時は、同一パッケージの他ターゲットに導入済みコンポーネントが残っていれば共有コンポーネントを保持する
+    if (-not [string]::IsNullOrWhiteSpace($Target)) {
+        $otherTargets = @('Codex', 'Cursor', 'Antigravity') | Where-Object { $_ -ne $Target }
+        foreach ($selectedId in @($SelectedPackageIds)) {
+            if (-not $Catalog.PackageById.ContainsKey($selectedId)) { continue }
+            $package = Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $selectedId
+            if (-not $package.ContainsKey('TargetComponents')) { continue }
+            $targetCounts = @{}
+            foreach ($t in @($package.TargetComponents.Keys)) {
+                foreach ($cid in @($package.TargetComponents[$t])) {
+                    if (-not $targetCounts.ContainsKey($cid)) { $targetCounts[$cid] = 0 }
+                    $targetCounts[$cid]++
+                }
+            }
+            foreach ($otherTarget in $otherTargets) {
+                $otherComponentIds = @(Get-SkillPackageComponentIds -Package $package -Target $otherTarget)
+                if ($otherComponentIds -notcontains $ComponentId) { continue }
+                $uniqueOtherIds = @($otherComponentIds | Where-Object {
+                        ($_ -ne $ComponentId) -and (-not $Catalog.SharedComponentIds.Contains($_)) -and ($targetCounts[$_] -eq 1)
+                    })
+                foreach ($uniqueId in $uniqueOtherIds) {
+                    $uniqueComponent = $Catalog.ComponentById[$uniqueId]
+                    $uniqueState = Get-SkillComponentState -Component $uniqueComponent -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot
+                    if ($uniqueState.State -ne 'NotInstalled') { return $true }
+                }
+            }
+        }
+    }
     return $false
 }
 
@@ -653,6 +704,14 @@ function Remove-SkillComponentContent {
     }
     if ($Component.Kind -eq 'Directory') {
         Remove-ManagedDirectoryContents -Path $Result.Path -ExpectedManifest $expected
+        if ($Component.ContainsKey('IgnoreFiles')) {
+            foreach ($ignore in @($Component.IgnoreFiles)) {
+                $ignorePath = Join-Path $Result.Path (([string]$ignore).Replace('/', '\'))
+                if (Test-Path -LiteralPath $ignorePath) {
+                    Remove-Item -LiteralPath $ignorePath -Force
+                }
+            }
+        }
     }
     elseif ($Component.Kind -eq 'PublishedDirectory') {
         if ($Result.State -eq 'Legacy') {
@@ -734,8 +793,12 @@ function Invoke-SkillManagerOperation {
         [switch]$Force,
         [switch]$PromptForForce,
         [switch]$NoBackup,
-        [switch]$SkipBootstrap
+        [switch]$SkipBootstrap,
+        [hashtable]$OperationResult = $null
     )
+    if ($null -ne $OperationResult) {
+        $OperationResult['Canceled'] = $false
+    }
     $destinationRoot = [IO.Path]::GetFullPath($DestinationRoot)
     $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -PackageIds $PackageIds
     $operationPackageIds = @(Resolve-SkillPackageOperationPlan -Action $Action -PackageIds $PackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot)
@@ -757,6 +820,10 @@ function Invoke-SkillManagerOperation {
     $backupRoot = Join-Path $destinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     $backupContext = @{}
     $processedComponentIds = @{}
+    $browserReaderSharedIds = @('component.browser-reader.server', 'component.browser-reader.extension')
+    $browserReaderInstalled = $false
+    $browserReaderRemoved = $false
+    $browserReaderStopped = $false
 
     $modifiedEntries = @()
     foreach ($packageState in $packageStates) {
@@ -787,6 +854,9 @@ function Invoke-SkillManagerOperation {
         $forceConfirmation = Read-Host '差分をバックアップしてForceで上書きしますか？ [y/N]'
         if ($forceConfirmation -notmatch '^(y|yes)$') {
             Write-Host 'Canceled.'
+            if ($null -ne $OperationResult) {
+                $OperationResult['Canceled'] = $true
+            }
             return
         }
 
@@ -837,6 +907,14 @@ function Invoke-SkillManagerOperation {
                     $shouldChange = $false
                 }
 
+                if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and ($component.Id -eq 'component.browser-reader.extension') -and ($state -eq 'MissingRuntime')) {
+                    # 配布ファイル本体は完全一致のため再コピーを省き、トランザクション内で実行時設定のみ再生成する
+                    Write-Host "  repair runtime config for $($component.DisplayName)"
+                    $browserReaderInstalled = $true
+                    $processedComponentIds[$component.Id] = $true
+                    continue
+                }
+
                 if (-not $shouldChange) {
                     if ($skipForInstaller) {
                         Write-Host "  skip $($component.DisplayName) (official installer)"
@@ -870,12 +948,41 @@ function Invoke-SkillManagerOperation {
                 Save-SkillTransactionPath -Transaction $transaction -Path $result.Path
                 Backup-SkillPath -Path $result.Path -DestinationRoot $destinationRoot -BackupRoot $backupRoot -Context $backupContext -NoBackup:$NoBackup
                 if ($Action -eq 'Uninstall') {
+                    if ((-not $browserReaderStopped) -and ($browserReaderSharedIds -contains $component.Id)) {
+                        Stop-BrowserReaderBridge -DestinationRoot $destinationRoot
+                        $browserReaderStopped = $true
+                    }
                     Remove-SkillComponentContent -Component $component -Result $result
+                    if ($browserReaderSharedIds -contains $component.Id) {
+                        $browserReaderRemoved = $true
+                    }
                 }
                 else {
                     Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot
+                    if ($browserReaderSharedIds -contains $component.Id) {
+                        $browserReaderInstalled = $true
+                    }
                 }
                 $processedComponentIds[$component.Id] = $true
+            }
+        }
+
+        # 実行時設定の作成・削除をトランザクション内に含め、書き込み失敗時は全コンポーネントをロールバックさせる
+        $brRoot = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $brRuntimeDir = Join-Path $brRoot 'runtime'
+        $brExtConfigPath = Join-Path $brRoot 'extension\config.local.json'
+        if ($browserReaderInstalled) {
+            if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Update Browser Reader runtime config')) {
+                Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
+                Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
+                Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
+            }
+        }
+        elseif ($browserReaderRemoved) {
+            if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Remove Browser Reader runtime config')) {
+                Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
+                Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
+                Remove-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
             }
         }
 
@@ -899,6 +1006,13 @@ function Invoke-SkillManagerOperation {
         else {
             Write-Warning "配布処理のロールバックに失敗したため、一時スナップショットを保持しています: $($transaction.Root)"
         }
+    }
+
+    if ($browserReaderInstalled) {
+        Write-BrowserReaderPostInstallNotice -DestinationRoot $destinationRoot
+    }
+    elseif ($browserReaderRemoved) {
+        Write-BrowserReaderPostUninstallNotice -DestinationRoot $destinationRoot
     }
 
     if (($backupContext.Count -gt 0) -and (-not $NoBackup)) {
@@ -956,6 +1070,88 @@ function New-SkillPackageSelectionState {
     }
 }
 
+function Get-SkillSelectionTargetChanges {
+    param(
+        [Parameter(Mandatory)][string[]]$Targets,
+        [Parameter(Mandatory)][hashtable]$SelectionStates
+    )
+
+    $items = [Collections.Generic.List[object]]::new()
+    foreach ($targetName in @($Targets)) {
+        if (-not $SelectionStates.ContainsKey($targetName)) { continue }
+        $targetState = $SelectionStates[$targetName]
+        $targetChanges = Get-SkillPackageDesiredChanges -Rows $targetState.Rows -Marks $targetState.Marks -Baseline $targetState.Baseline
+        if ($targetChanges.HasChanges) {
+            $items.Add([pscustomobject]@{
+                Target = $targetName
+                Changes = $targetChanges
+            })
+        }
+    }
+
+    $summary = if ($items.Count -eq 0) {
+        'Changes: (none)'
+    }
+    else {
+        'Changes: ' + (($items | ForEach-Object { "[$($_.Target)] " + ($_.Changes.Summary -replace '^Changes:\s*', '') }) -join ' | ')
+    }
+
+    return [pscustomobject]@{
+        Items = $items.ToArray()
+        HasChanges = ($items.Count -gt 0)
+        Summary = $summary
+    }
+}
+
+function Invoke-SkillSelectionChanges {
+    param(
+        [Parameter(Mandatory)]$TargetChanges,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [switch]$Force,
+        [switch]$PromptForForce,
+        [switch]$NoBackup,
+        [switch]$SkipBootstrap
+    )
+
+    # 移行時（例: Codex 削除 + Cursor 導入）に共有コンポーネントとトークンを途中消失させないため、全ターゲット横断でフェーズ順に実行する
+    foreach ($item in @($TargetChanges.Items)) {
+        if ($item.Changes.InstallIds.Count -gt 0) {
+            $opResult = @{}
+            Invoke-SkillManagerOperation -Action Install -PackageIds $item.Changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
+            if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
+                Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
+                return
+            }
+        }
+    }
+    foreach ($item in @($TargetChanges.Items)) {
+        if ($item.Changes.ReinstallIds.Count -gt 0) {
+            $opResult = @{}
+            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $item.Changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
+            if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
+                Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
+                return
+            }
+        }
+    }
+    foreach ($item in @($TargetChanges.Items)) {
+        if ($item.Changes.UninstallIds.Count -gt 0) {
+            Invoke-SkillManagerOperation -Action Uninstall -PackageIds $item.Changes.UninstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+        }
+    }
+}
+
+function Step-SkillCursorIndex {
+    param(
+        [Parameter(Mandatory)][int]$Cursor,
+        [Parameter(Mandatory)][int]$Delta,
+        [Parameter(Mandatory)][int]$Count
+    )
+    if ($Count -le 0) { return 0 }
+    return (($Cursor + $Delta) % $Count + $Count) % $Count
+}
+
 function Invoke-SkillManagerInteractive {
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target, [switch]$Force, [switch]$NoBackup, [switch]$SkipBootstrap)
     $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -LoadAllComponents
@@ -977,21 +1173,27 @@ function Invoke-SkillManagerInteractive {
     $state = Set-ActiveTargetState -NewTarget $activeTarget
     $cursor = 0
     $selectionMessage = $null
+    $startupReminder = Get-BrowserReaderStartupReminder -DestinationRoot $DestinationRoot
+    if ($startupReminder.NeedsExtensionLoad) {
+        Write-BrowserReaderExtensionInstallGuide -ExtensionDir $startupReminder.ExtensionDir -CopyToClipboard
+        [void](Read-Host '確認したら Enter キーで Skill Manager を開きます')
+        $selectionMessage = $startupReminder.ShortMessage
+    }
     $renderer = New-SkillConsoleRenderer
     try {
         while ($true) {
             $rows = $state.Rows
             $marks = $state.Marks
             $baseline = $state.Baseline
-            $changes = Get-SkillPackageDesiredChanges -Rows $rows -Marks $marks -Baseline $baseline
+            $allChanges = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
             if (-not $renderer.Started) {
-                Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Marks $marks -Target $activeTarget -ChangesText $changes.Summary -SelectionMessage $selectionMessage -ClearScreen
+                Start-SkillConsoleRenderer -Renderer $renderer -Rows $rows -Cursor $cursor -Marks $marks -Target $activeTarget -ChangesText $allChanges.Summary -SelectionMessage $selectionMessage -ClearScreen
             }
 
             $key = [Console]::ReadKey($true)
             switch ($key.Key) {
-                'UpArrow' { $cursor = [Math]::Max(0, $cursor - 1) }
-                'DownArrow' { $cursor = [Math]::Min($rows.Count - 1, $cursor + 1) }
+                'UpArrow' { $cursor = Step-SkillCursorIndex -Cursor $cursor -Delta -1 -Count $rows.Count }
+                'DownArrow' { $cursor = Step-SkillCursorIndex -Cursor $cursor -Delta 1 -Count $rows.Count }
                 'LeftArrow' { $targetIndex = ($targetIndex - 1 + $targets.Count) % $targets.Count }
                 'RightArrow' { $targetIndex = ($targetIndex + 1) % $targets.Count }
                 'Spacebar' {
@@ -1010,18 +1212,23 @@ function Invoke-SkillManagerInteractive {
                     continue
                 }
                 'Enter' {
-                    if (-not $changes.HasChanges) { $selectionMessage = 'No changes to apply.'; break }
+                    if (-not $allChanges.HasChanges) { $selectionMessage = 'No changes to apply.'; break }
                     Stop-SkillConsoleRenderer -Renderer $renderer -Clear
-                    Write-Host $changes.Summary -ForegroundColor Cyan
-                    $allOperationIds = @($changes.UninstallIds + $changes.InstallIds + $changes.ReinstallIds | Select-Object -Unique)
-                    Write-Host ('Packages: ' + ($allOperationIds -join ', '))
-                    Write-Host ('Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $allOperationIds -Catalog $catalog -Target $activeTarget | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', '))
-                    $confirmation = Read-Host "Execute for ${activeTarget}? [y/N]"
+                    foreach ($item in @($allChanges.Items)) {
+                        $itemTarget = [string]$item.Target
+                        $itemChanges = $item.Changes
+                        $itemOperationIds = @($itemChanges.UninstallIds + $itemChanges.InstallIds + $itemChanges.ReinstallIds | Select-Object -Unique)
+                        Write-Host ("[{0}] {1}" -f $itemTarget, $itemChanges.Summary) -ForegroundColor Cyan
+                        Write-Host ('  Packages: ' + ($itemOperationIds -join ', '))
+                        Write-Host ('  Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $itemOperationIds -Catalog $catalog -Target $itemTarget | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', '))
+                    }
+                    $targetList = (@($allChanges.Items | ForEach-Object { [string]$_.Target }) -join ', ')
+                    $confirmation = Read-Host "Execute for ${targetList}? [y/N]"
                     if ($confirmation -match '^(y|yes)$') {
-                        if ($changes.UninstallIds.Count -gt 0) { Invoke-SkillManagerOperation -Action Uninstall -PackageIds $changes.UninstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap }
-                        if ($changes.InstallIds.Count -gt 0) { Invoke-SkillManagerOperation -Action Install -PackageIds $changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap }
-                        if ($changes.ReinstallIds.Count -gt 0) { Invoke-SkillManagerOperation -Action Reinstall -PackageIds $changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap }
-                        $selectionStates[$activeTarget] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $activeTarget
+                        Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+                        foreach ($loadedTarget in @($selectionStates.Keys)) {
+                            $selectionStates[$loadedTarget] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $loadedTarget
+                        }
                         $state = $selectionStates[$activeTarget]
                         $selectionMessage = $null
                     }
@@ -1043,8 +1250,8 @@ function Invoke-SkillManagerInteractive {
             }
 
             $state.Rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Marks $marks -Target $activeTarget)
-            $changes = Get-SkillPackageDesiredChanges -Rows $state.Rows -Marks $marks -Baseline $baseline
-            Update-SkillConsoleRenderer -Renderer $renderer -Rows $state.Rows -Cursor $cursor -Marks $marks -Target $activeTarget -ChangesText $changes.Summary -SelectionMessage $selectionMessage
+            $allChanges = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
+            Update-SkillConsoleRenderer -Renderer $renderer -Rows $state.Rows -Cursor $cursor -Marks $marks -Target $activeTarget -ChangesText $allChanges.Summary -SelectionMessage $selectionMessage
         }
     }
     finally { Stop-SkillConsoleRenderer -Renderer $renderer }

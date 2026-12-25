@@ -131,3 +131,14 @@ Use CodeGraph first when repository-wide structure, dependency relationships, ca
 - If CodeGraph is unavailable, stale, or fails, fall back to Serena or scoped local search.
 - Do not use it for third-party documentation; use Context7 instead.
 <!-- AI_SKILLS_MCP_CODEGRAPH_END -->
+
+<!-- AI_SKILLS_MCP_BROWSER_READER_START -->
+## MCP: Browser Reader
+
+Use Browser Reader only when reading a small number of specific pages (typically 1-3) in the user's real Chrome or Edge browser is required, such as Cloudflare-gated pages or live authenticated/extension-modified DOM inspection.
+
+- Never use Browser Reader for broad, bulk, or exhaustive data collection, site crawling, or multi-page scraping.
+- It is strictly read-only for page content; do not expect click or form-input actions.
+- When human verification or a first-time domain consent bar is reported, stop immediately and ask the user to complete the action in the browser. Never loop or attempt to bypass challenges.
+- Prefer standard HTTP/fetch tools or Context7 when the page is freely accessible without a real browser.
+<!-- AI_SKILLS_MCP_BROWSER_READER_END -->

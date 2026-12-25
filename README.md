@@ -29,7 +29,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 ### Skillの個別管理
 
-引数なしで実行すると、左／右矢印で対象 AI（Codex / Cursor / Antigravity）を切り替え、上下矢印で一覧を移動します。Space で希望状態（導入／維持／削除）を切り替え、`R` で再導入マーク、`I` でパッケージ説明（Unix 風テキストウィンドウ）、Enter で選択中 AI の差分を確認・実行、`Q` で終了します。導入済みは最初から `[*]`、再導入は `[R]` です。確認画面には不足前提と導入手段（winget / npm）も表示されます。
+引数なしで実行すると、左／右矢印で対象 AI（Codex / Cursor / Antigravity）を切り替え、上下矢印で一覧を移動します。Space で希望状態（導入／維持／削除）を切り替え、`R` で再導入マーク、`I` でパッケージ説明（Unix 風テキストウィンドウ）、Enter で変更のある全 AI の差分を確認・実行、`Q` で終了します。導入済みは最初から `[*]`、再導入は `[R]` です。確認画面には不足前提と導入手段（winget / npm）も表示されます。
 
 ```powershell
 & 'C:\pg\ai_skills\scripts\Manage-Skills.ps1'
@@ -117,6 +117,28 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 1. Codex / Cursor / Antigravity を再起動する
 2. Cursor または Antigravity の MCP 管理画面で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認する
 3. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
+
+### Browser Reader（任意導入・実ブラウザ読取 / DOM 調査）
+
+`mcp.browser-reader` は、Cloudflare 等の人間確認で弾かれたページや、普段使いの Chrome / Edge 上でログイン済み・他拡張適用後の**生きた DOM** を読み取り専用で確認するための任意パッケージです（`Copy-CodexSkills.ps1` の一括同期には含めず、`Manage-Skills.ps1` から個別導入します）。**網羅的・大量のデータ収集には使用せず、特定の 1〜数ページ限定**で利用します。
+
+```powershell
+# Antigravity / Codex / Cursor を個別に指定して導入
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId mcp.browser-reader -Target Antigravity
+
+# 削除（ブリッジ停止・トークン・拡張ファイルを自動削除）
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Uninstall -SkillId mcp.browser-reader -Target Antigravity
+```
+
+公式 Google Chrome はセキュリティ制約によりローカル拡張のサイレント追加を禁止しているため、**初回導入時のみ**以下の操作が必要です（配置パスはインストール時にクリップボードへ自動コピーされ、認証トークンとポートも `config.local.json` へ自動連携されます）。
+
+1. Chrome（または Edge）で `chrome://extensions/`（`edge://extensions/`）を開く
+2. 右上の「デベロッパー モード」を ON にする
+3. 「パッケージ化されていない拡張機能を読み込む」を押して `%USERPROFILE%\.ai-skills\browser-reader\extension` を選択する
+
+更新（Reinstall）時はファイルが上書きされるため、Chrome 側で「再読み込み」を押すだけで反映されます。
 
 ## 委譲と進捗表示
 

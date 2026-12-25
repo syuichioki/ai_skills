@@ -1,0 +1,13 @@
+---
+description: Keep Browser Reader routing and operation details in AGENTS.md and the Browser Reader skill.
+alwaysApply: false
+globs:
+  - "**/*"
+---
+
+# Browser Reader compatibility rule
+
+This rule intentionally contains no independent routing policy or operation steps.
+
+- Use `.cursor/AGENTS.md` for the decision to use Browser Reader.
+- Use `.cursor/skills/browser-reader/SKILL.md` for read-only browser inspection procedures and scope limits.

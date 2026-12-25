@@ -107,6 +107,15 @@
             Tool = 'MCP'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp', 'component.antigravity.common-guidance', 'component.antigravity.codegraph-skill', 'component.antigravity.codegraph-guidance', 'component.antigravity.codegraph-mcp')
         }
+        @{
+            Id = 'mcp.browser-reader'
+            File = 'Catalog/Packages/mcp.browser-reader.psd1'
+            DisplayName = 'MCP: Browser Reader'
+            Description = '実ブラウザ経由のページ読取・DOM調査'
+            Tool = 'MCP'
+            Optional = $true
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.browser-reader.server', 'component.browser-reader.extension', 'component.codex.browser-reader-skill', 'component.cursor.browser-reader-skill', 'component.codex.browser-reader-guidance', 'component.cursor.browser-reader-guidance', 'component.cursor.browser-reader-rule', 'component.cursor.browser-reader-mcp', 'component.codex.browser-reader-mcp', 'component.antigravity.common-guidance', 'component.antigravity.browser-reader-skill', 'component.antigravity.browser-reader-guidance', 'component.antigravity.browser-reader-mcp')
+        }
     )
 
     SharedComponentFiles = @(

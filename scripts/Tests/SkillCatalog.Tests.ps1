@@ -1,13 +1,14 @@
-$repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+﻿$repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repositoryRoot 'scripts\Private\SkillManager.ps1')
 
 Describe 'Skill catalog loading' {
     It 'keeps the package index complete and unique' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
-        @($index.Packages).Count | Should Be 12
-        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 12
+        @($index.Packages).Count | Should Be 13
+        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 13
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
         $index.PackageById['codex.modern-web-guidance'].Optional | Should Be $true
+        $index.PackageById['mcp.browser-reader'].Optional | Should Be $true
     }
 
     It 'loads the catalog in Windows PowerShell when it contains Japanese descriptions' {
@@ -18,25 +19,33 @@ Describe 'Skill catalog loading' {
 
         $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
         $LASTEXITCODE | Should Be 0
-        (@($output) -join "`n") | Should Match '^12$'
+        (@($output) -join "`n") | Should Match '^13$'
     }
 
     It 'supports Antigravity WhatIf in Windows PowerShell' {
         $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $scriptPath = Join-Path $repositoryRoot 'scripts\Manage-Skills.ps1'
         $escapedScriptPath = $scriptPath.Replace("'", "''")
-        $command = "& '$escapedScriptPath' -Action Install -SkillId mcp.serena -Target Antigravity -SkipBootstrap -NoBackup -WhatIf"
+        $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-whatif-test-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+        try {
+            $escapedTempRoot = $tempRoot.Replace("'", "''")
+            $command = "& '$escapedScriptPath' -Action Install -SkillId mcp.serena -Target Antigravity -DestinationRoot '$escapedTempRoot' -SkipBootstrap -NoBackup -WhatIf"
 
-        $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
-        $LASTEXITCODE | Should Be 0
-        (@($output) -join "`n") | Should Match 'What if:'
+            $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
+            $LASTEXITCODE | Should Be 0
+            (@($output) -join "`n") | Should Match 'What if:'
+        }
+        finally {
+            if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Force -Recurse }
+        }
     }
 
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
-        @($catalog.Packages).Count | Should Be 12
-        @($catalog.Components).Count | Should Be 59
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 59
+        @($catalog.Packages).Count | Should Be 13
+        @($catalog.Components).Count | Should Be 71
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 71
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {
@@ -248,9 +257,10 @@ Describe 'Skill catalog loading' {
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
             $antigravityRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
-            @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph')
+            @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph', 'mcp.browser-reader')
             foreach ($package in @($antigravityRows | ForEach-Object Package)) {
-                @(Get-SkillPackageComponentIds -Package $package -Target Antigravity).Count | Should Be 4
+                $expectedCount = if ($package.Id -eq 'mcp.browser-reader') { 6 } else { 4 }
+                @(Get-SkillPackageComponentIds -Package $package -Target Antigravity).Count | Should Be $expectedCount
             }
             $antigravityRows[0].Package.Description | Should Be 'セマンティックなコード調査・編集'
             (Get-SkillConsoleRowText -Row $antigravityRows[0] -Index 0 -Cursor 0 -Marks @{ 'mcp.serena' = 'KeepOrInstall' }) | Should Match 'MCP: Serena\s+セマンティックなコード調査・編集'
@@ -398,6 +408,407 @@ Describe 'Skill catalog loading' {
         finally {
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
         }
+    }
+
+    It 'installs and uninstalls mcp.browser-reader cleanly across multiple targets with IgnoreFiles' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-browser-reader-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $extConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\extension\config.local.json'
+            $runtimeConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\runtime\bridge-config.json'
+            Test-Path -LiteralPath $extConfigPath | Should Be $true
+            Test-Path -LiteralPath $runtimeConfigPath | Should Be $true
+
+            $extConfig = Get-Content -Raw $extConfigPath | ConvertFrom-Json
+            $runtimeConfig = Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json
+            $extConfig.token | Should Be $runtimeConfig.token
+            $extConfig.port | Should Be $runtimeConfig.port
+
+            # config.local.json は IgnoreFiles で除外されるため Installed 判定になること
+            $agState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $agState.State | Should Be 'Installed'
+
+            # Codex にも導入後、Codex だけ Uninstall しても共有 server/extension/runtime は保持されること
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -SkipBootstrap -NoBackup
+            Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\browser-reader\SKILL.md') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.ai-skills\browser-reader\server\mcp-stdio.mjs') | Should Be $true
+            Test-Path -LiteralPath $extConfigPath | Should Be $true
+            Test-Path -LiteralPath $runtimeConfigPath | Should Be $true
+
+            # 最後の Antigravity を Uninstall すると共有 server/extension/runtime まで削除されること
+            Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.ai-skills\browser-reader') | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'preserves shared runtime token when migrating mcp.browser-reader from Codex to Cursor in one apply' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-migrate-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -SkipBootstrap -NoBackup
+            $runtimeConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\runtime\bridge-config.json'
+            $beforeToken = (Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json).token
+
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $targets = @('Codex', 'Cursor', 'Antigravity')
+            $selectionStates = @{
+                Codex = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex
+                Cursor = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Cursor
+                Antigravity = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            }
+            $selectionStates['Codex'].Marks['mcp.browser-reader'] = 'Absent'
+            $selectionStates['Cursor'].Marks['mcp.browser-reader'] = 'KeepOrInstall'
+
+            $changes = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
+            Invoke-SkillSelectionChanges -TargetChanges $changes -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.cursor\skills\browser-reader\SKILL.md') | Should Be $true
+            Test-Path -LiteralPath $runtimeConfigPath | Should Be $true
+            $afterToken = (Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json).token
+            $afterToken -ceq $beforeToken | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'cancels source uninstall when destination install force prompt is declined during migration' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-cancel-migrate-' + [guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -SkipBootstrap -NoBackup
+
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $targets = @('Codex', 'Cursor', 'Antigravity')
+            $selectionStates = @{
+                Codex = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex
+                Cursor = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Cursor
+                Antigravity = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            }
+            $selectionStates['Codex'].Marks['mcp.browser-reader'] = 'Absent'
+            $selectionStates['Cursor'].Marks['mcp.browser-reader'] = 'KeepOrInstall'
+            $changes = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
+
+            # 選択確定後・適用前に移行先 Cursor 側へ差分のある SKILL.md が存在し、上書き確認プロンプトが発生する状態を作る
+            $cursorSkillPath = Join-Path $destinationRoot '.cursor\skills\browser-reader\SKILL.md'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cursorSkillPath) | Out-Null
+            [IO.File]::WriteAllText($cursorSkillPath, "# manual change`n", [Text.UTF8Encoding]::new($false))
+
+            Mock Read-Host { return 'n' }
+            Invoke-SkillSelectionChanges -TargetChanges $changes -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -PromptForForce -SkipBootstrap -NoBackup
+
+            # Cursor 側は上書きされず、Codex 側もアンインストールされないこと
+            (Get-Content -Raw $cursorSkillPath) | Should Match '# manual change'
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\browser-reader\SKILL.md') | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'detects case-only token mismatch as MissingRuntime and stops a stale bridge on config regeneration' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-case-restart-' + [guid]::NewGuid().ToString('N'))
+        $bridgeProc = $null
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $runtimeDir = Join-Path $destinationRoot '.ai-skills\browser-reader\runtime'
+            $runtimeConfigPath = Join-Path $runtimeDir 'bridge-config.json'
+            $extConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\extension\config.local.json'
+            $utf8 = [Text.UTF8Encoding]::new($false)
+
+            # 1) トークンの大文字・小文字だけ異なる場合は MissingRuntime として検出し、通常 Install で修復できること
+            $extCfg = Get-Content -Raw $extConfigPath | ConvertFrom-Json
+            $upperToken = ([string]$extCfg.token).ToUpperInvariant()
+            if ($upperToken -ceq [string]$extCfg.token) {
+                $upperToken = ([string]$extCfg.token).ToLowerInvariant()
+            }
+            $mismatchObj = [ordered]@{ port = [int]$extCfg.port; token = $upperToken }
+            [IO.File]::WriteAllText($extConfigPath, ($mismatchObj | ConvertTo-Json -Depth 5), $utf8)
+
+            $mismatchState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $extComp = @($mismatchState.Components | Where-Object { $_.Component.Id -eq 'component.browser-reader.extension' })[0]
+            $extComp.Result.State | Should Be 'MissingRuntime'
+
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            $repairedExtCfg = Get-Content -Raw $extConfigPath | ConvertFrom-Json
+            $repairedRunCfg = Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json
+            ($repairedExtCfg.token -ceq $repairedRunCfg.token) | Should Be $true
+
+            # 2) 一時空きポートで実ブリッジを起動し、bridge-config.json 削除後の再生成で旧ブリッジが停止すること
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $freePort = $listener.LocalEndpoint.Port
+            $listener.Stop()
+
+            $oldToken = ([string]$repairedRunCfg.token)
+            [IO.File]::WriteAllText($runtimeConfigPath, (([ordered]@{ port = $freePort; token = $oldToken; createdAt = [DateTime]::UtcNow.ToString('o') }) | ConvertTo-Json -Depth 5), $utf8)
+
+            $bridgeScript = Join-Path $destinationRoot '.ai-skills\browser-reader\server\bridge-server.mjs'
+            $prevDirEnv = $env:AI_SKILLS_BROWSER_READER_DIR
+            $env:AI_SKILLS_BROWSER_READER_DIR = Join-Path $destinationRoot '.ai-skills\browser-reader'
+            try {
+                $bridgeProc = Start-Process -FilePath 'node' -ArgumentList @($bridgeScript) -PassThru -WindowStyle Hidden
+            }
+            finally {
+                $env:AI_SKILLS_BROWSER_READER_DIR = $prevDirEnv
+            }
+
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+                Start-Sleep -Milliseconds 100
+                try {
+                    $h = Invoke-RestMethod -Uri "http://127.0.0.1:$freePort/health" -Headers @{ 'X-Bridge-Token' = $oldToken } -TimeoutSec 1 -ErrorAction Stop
+                    if ($h.ok) { $ready = $true; break }
+                }
+                catch { }
+            }
+            $ready | Should Be $true
+
+            Remove-Item -LiteralPath $runtimeConfigPath -Force
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $stillAlive = Get-Process -Id $bridgeProc.Id -ErrorAction SilentlyContinue
+            ($null -eq $stillAlive) | Should Be $true
+            Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf | Should Be $true
+            $newRunCfg = Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json
+            $newExtCfg = Get-Content -Raw $extConfigPath | ConvertFrom-Json
+            ($newRunCfg.token -ceq $newExtCfg.token) | Should Be $true
+        }
+        finally {
+            if ($null -ne $bridgeProc -and -not $bridgeProc.HasExited) {
+                Stop-Process -Id $bridgeProc.Id -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'matches only the exact installation bridge process and rejects other directories or reused PIDs' {
+        $expectedRoot = 'C:\Temp\install-a\.ai-skills\browser-reader'
+        $otherRoot = 'C:\Temp\install-b\.ai-skills\browser-reader'
+        $startedAt = '2026-12-25T10:00:00.000Z'
+        $validCreation = [DateTime]::Parse('2026-12-25T10:00:01Z').ToUniversalTime()
+        $reusedCreation = [DateTime]::Parse('2026-12-25T10:05:00Z').ToUniversalTime()
+
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $true
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "`"C:\Program Files\nodejs\node.exe`" `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $true
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node --no-warnings `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $true
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node other.mjs `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node -e `"console.log('$expectedRoot\server\bridge-server.mjs')`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node `"$expectedRoot\server\bridge-server.mjs.bak`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node `"$otherRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $otherRoot -StateStartedAt $startedAt -ProcessCreationDate $validCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'node.exe' -CommandLine "node `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot -StateBaseDir $expectedRoot -StateStartedAt $startedAt -ProcessCreationDate $reusedCreation) | Should Be $false
+        (Test-BrowserReaderBridgeProcessMatch -ProcessName 'other.exe' -CommandLine "other `"$expectedRoot\server\bridge-server.mjs`"" -ExpectedRoot $expectedRoot) | Should Be $false
+    }
+
+    It 'keeps optional package guidance out of AGENTS.common.md' {
+        $commonPath = Join-Path $repositoryRoot 'config\AGENTS.common.md'
+        $commonContent = [IO.File]::ReadAllText($commonPath, [Text.UTF8Encoding]::new($false))
+        foreach ($forbidden in @('Browser Reader', 'browser-reader', 'modern-web-guidance', 'wpf-visual-check')) {
+            $commonContent | Should Not Match ([regex]::Escape($forbidden))
+        }
+    }
+
+    It 'keeps uninstalled packages NotInstalled even when shared common guidance is Changed' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-shared-changed-test-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.serena') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $geminiPath = Join-Path $destinationRoot '.gemini\GEMINI.md'
+            $gemini = [IO.File]::ReadAllText($geminiPath, [Text.UTF8Encoding]::new($false))
+            $modified = $gemini.Replace('<!-- AI_SKILLS_COMMON_GUIDANCE_END -->', "- Simulated drift line`n<!-- AI_SKILLS_COMMON_GUIDANCE_END -->")
+            [IO.File]::WriteAllText($geminiPath, $modified, [Text.UTF8Encoding]::new($false))
+
+            $rows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
+            $marks = New-SkillPackageMarkMap -Rows $rows
+            $byId = @{}
+            foreach ($row in $rows) { $byId[[string]$row.Package.Id] = $row }
+
+            $byId['mcp.serena'].State | Should Be 'Changed'
+            $marks['mcp.serena'] | Should Be 'KeepOrInstall'
+
+            $byId['mcp.context7'].State | Should Be 'NotInstalled'
+            $marks['mcp.context7'] | Should Be 'Absent'
+
+            $byId['mcp.browser-reader'].State | Should Be 'NotInstalled'
+            $marks['mcp.browser-reader'] | Should Be 'Absent'
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'applies interactive selection changes across multiple AI targets together' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-multi-target-apply-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $targets = @('Codex', 'Cursor', 'Antigravity')
+            $selectionStates = @{
+                Codex = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex
+                Cursor = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Cursor
+                Antigravity = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            }
+
+            $selectionStates['Codex'].Marks['mcp.browser-reader'] = 'KeepOrInstall'
+            $selectionStates['Antigravity'].Marks['mcp.browser-reader'] = 'KeepOrInstall'
+
+            $allChanges = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
+            $allChanges.HasChanges | Should Be $true
+            @($allChanges.Items | ForEach-Object { [string]$_.Target }) | Should Be @('Codex', 'Antigravity')
+            $allChanges.Summary | Should Match '\[Codex\]'
+            $allChanges.Summary | Should Match '\[Antigravity\]'
+            $allChanges.Summary | Should Not Match '\[Cursor\]'
+
+            Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -SkipBootstrap -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\browser-reader\SKILL.md') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\browser-reader\SKILL.md') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.cursor\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.ai-skills\browser-reader\server\mcp-stdio.mjs') | Should Be $true
+
+            foreach ($t in $targets) {
+                $selectionStates[$t] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target $t
+            }
+            $selectionStates['Codex'].Marks['mcp.browser-reader'] = 'Absent'
+            $selectionStates['Antigravity'].Marks['mcp.browser-reader'] = 'Absent'
+
+            $removeChanges = Get-SkillSelectionTargetChanges -Targets $targets -SelectionStates $selectionStates
+            @($removeChanges.Items | ForEach-Object { [string]$_.Target }) | Should Be @('Codex', 'Antigravity')
+            Invoke-SkillSelectionChanges -TargetChanges $removeChanges -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup
+
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.codex\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\browser-reader\SKILL.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.ai-skills\browser-reader') | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'rolls back mcp.browser-reader install when runtime config write fails and recovers on retry' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-rollback-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
+            $runtimeConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\runtime\bridge-config.json'
+            $extConfigPath = Join-Path $destinationRoot '.ai-skills\browser-reader\extension\config.local.json'
+
+            # bridge-config.json のパスにディレクトリを作成し、初回設定書き込みを確実に失敗させる
+            New-Item -ItemType Directory -Force -Path $runtimeConfigPath | Out-Null
+
+            $threw = $false
+            try {
+                Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            }
+            catch {
+                $threw = $true
+            }
+            $threw | Should Be $true
+
+            # ロールバックされているため Installed ではなく NotInstalled に戻ること
+            $failedState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $failedState.State | Should Be 'NotInstalled'
+            Test-Path -LiteralPath (Join-Path $destinationRoot '.gemini\config\skills\browser-reader\SKILL.md') | Should Be $false
+
+            # 妨害ディレクトリを除去し、通常の Install（-Force なし）で復旧すること
+            Remove-Item -LiteralPath $runtimeConfigPath -Force -Recurse
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $recoveredState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $recoveredState.State | Should Be 'Installed'
+            Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf | Should Be $true
+            Test-Path -LiteralPath $extConfigPath -PathType Leaf | Should Be $true
+
+            # bridge-config.json が欠落した場合は MissingRuntime -> パッケージ Changed として検出され、
+            # 通常の Install（-Force なし）だけで復旧できること
+            Remove-Item -LiteralPath $runtimeConfigPath -Force
+            $missingCfgState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $missingCfgState.State | Should Be 'Changed'
+            $extComp = @($missingCfgState.Components | Where-Object { $_.Component.Id -eq 'component.browser-reader.extension' })[0]
+            $extComp.Result.State | Should Be 'MissingRuntime'
+
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            $repairedState = Get-SkillPackageState -Package $catalog.PackageById['mcp.browser-reader'] -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity
+            $repairedState.State | Should Be 'Installed'
+            Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf | Should Be $true
+            Test-Path -LiteralPath $extConfigPath -PathType Leaf | Should Be $true
+
+            # 配布ファイル本体（popup.js）を手編集した場合は引き続き Changed となり -Force なしの Install が停止すること
+            $popupPath = Join-Path $destinationRoot '.ai-skills\browser-reader\extension\popup.js'
+            Add-Content -LiteralPath $popupPath -Value "`n// manual edit"
+            $editedThrew = $false
+            try {
+                Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            }
+            catch {
+                $editedThrew = $true
+            }
+            $editedThrew | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'detects Chrome Secure Preferences registration and emits Browser Reader startup reminder only when missing' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-reminder-' + [guid]::NewGuid().ToString('N'))
+        $fakeUserData = Join-Path $destinationRoot 'chrome-user-data'
+        $defaultProfile = Join-Path $fakeUserData 'Default'
+        New-Item -ItemType Directory -Force -Path $defaultProfile | Out-Null
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        try {
+            $securePrefsPath = Join-Path $defaultProfile 'Secure Preferences'
+            [IO.File]::WriteAllText($securePrefsPath, '{"extensions":{"settings":{}}}', $utf8)
+
+            # 未導入時はリマインダーを出さない
+            $beforeInstall = Get-BrowserReaderStartupReminder -DestinationRoot $destinationRoot -BrowserUserDataRoots @($fakeUserData) -AllowNonLiveDestination
+            $beforeInstall.NeedsExtensionLoad | Should Be $false
+
+            # 導入済み & Secure Preferences 未登録時はリマインダーを出す
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            $unregistered = Get-BrowserReaderStartupReminder -DestinationRoot $destinationRoot -BrowserUserDataRoots @($fakeUserData) -AllowNonLiveDestination
+            $unregistered.NeedsExtensionLoad | Should Be $true
+            $unregistered.ShortMessage | Should Match '未登録'
+
+            # Secure Preferences に拡張パスが登録されていれば検出して非表示にする
+            $extensionDir = Join-Path $destinationRoot '.ai-skills\browser-reader\extension'
+            $prefsObj = @{
+                extensions = @{
+                    settings = @{
+                        fakeext = @{
+                            path = $extensionDir
+                            location = 4
+                        }
+                    }
+                }
+            }
+            [IO.File]::WriteAllText($securePrefsPath, ($prefsObj | ConvertTo-Json -Depth 10), $utf8)
+            (Test-ChromeExtensionRegistered -ExtensionPath $extensionDir -BrowserUserDataRoots @($fakeUserData)) | Should Be $true
+            $registered = Get-BrowserReaderStartupReminder -DestinationRoot $destinationRoot -BrowserUserDataRoots @($fakeUserData) -AllowNonLiveDestination
+            $registered.NeedsExtensionLoad | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+
+    It 'wraps cursor index across the top and bottom rows' {
+        (Step-SkillCursorIndex -Cursor 0 -Delta -1 -Count 5) | Should Be 4
+        (Step-SkillCursorIndex -Cursor 4 -Delta 1 -Count 5) | Should Be 0
+        (Step-SkillCursorIndex -Cursor 2 -Delta -1 -Count 5) | Should Be 1
+        (Step-SkillCursorIndex -Cursor 2 -Delta 1 -Count 5) | Should Be 3
+        (Step-SkillCursorIndex -Cursor 0 -Delta -1 -Count 0) | Should Be 0
     }
 
     It 'keeps Antigravity out of the legacy combined MCP component set' {

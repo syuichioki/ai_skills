@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "browser-reader": {
+      "command": "node",
+      "args": [
+        "-e",
+        "import('node:path').then(({join})=>import('node:url').then(({pathToFileURL})=>import(pathToFileURL(join(process.env.AI_SKILLS_BROWSER_READER_DIR||join(process.env.USERPROFILE||process.env.HOME,'.ai-skills','browser-reader'),'server','mcp-stdio.mjs')).href))).then((m)=>m.startStdioServer())"
+      ]
+    }
+  }
+}
