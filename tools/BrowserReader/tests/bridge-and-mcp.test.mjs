@@ -11,6 +11,7 @@ import { ensureBridgeConfig } from '../server/config-store.mjs';
 import { createBridgeServer } from '../server/bridge-server.mjs';
 import { callBridgeRpc, checkBridgeHealth } from '../server/bridge-client.mjs';
 import { createMcpHandler } from '../server/mcp-stdio.mjs';
+import { validateToolArgs } from '../server/protocol.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '..', '..', '..');
@@ -60,7 +61,7 @@ function parseServerFrame(buffer) {
   return { opcode, payload: buffer.subarray(offset, offset + len), rest: buffer.subarray(offset + len) };
 }
 
-function connectMockExtension({ port, token, instanceId, browserName = 'Chrome', onRpc }) {
+function connectMockExtension({ port, token, instanceId, browserName = 'Chrome', onRpc, onMessage = undefined }) {
   return new Promise((resolve, reject) => {
     const key = crypto.randomBytes(16).toString('base64');
     const socket = net.connect(port, '127.0.0.1', () => {
@@ -113,6 +114,10 @@ function connectMockExtension({ port, token, instanceId, browserName = 'Chrome',
             settled = true;
             socket.destroy();
             reject(new Error(`AUTH_ERROR: ${msg.message}`));
+            continue;
+          }
+          if (msg.type === 'rpc_cancel' && typeof onMessage === 'function') {
+            onMessage(msg);
             continue;
           }
           if (msg.type === 'rpc_request') {
@@ -1049,6 +1054,62 @@ describe('Bridge server + MCP stdio integration', () => {
     } finally {
       if (edgeExt) edgeExt.close();
       if (chromeExt) chromeExt.close();
+      await bridge.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults consent_wait_ms to 30000 and forwards rpc_cancel over WS when open_url HTTP /rpc aborts', async () => {
+    const validated = validateToolArgs('browser_open_url', { url: 'https://consent.example/' });
+    assert.equal(validated.consent_wait_ms, 30000);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-rpc-cancel-'));
+    const config = ensureBridgeConfig({ baseDir: tmpDir, port: 0 });
+    const bridge = createBridgeServer({ baseDir: tmpDir, port: 0, token: config.token });
+    const started = await bridge.start();
+    const receivedCancels = [];
+    let enteredOpen;
+    const openEntered = new Promise((resolve) => {
+      enteredOpen = resolve;
+    });
+    let ext = null;
+
+    try {
+      ext = await connectMockExtension({
+        port: started.port,
+        token: started.token,
+        instanceId: 'br-cancel-ws-001',
+        onMessage(msg) {
+          if (msg.type === 'rpc_cancel') receivedCancels.push(msg.id);
+        },
+        onRpc(method) {
+          if (method === 'list_tabs') return { tabs: [] };
+          if (method === 'open_url') {
+            enteredOpen();
+            return '__NO_RESPONSE__';
+          }
+          return {};
+        },
+      });
+
+      const controller = new AbortController();
+      const pending = fetch(`http://127.0.0.1:${started.port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': started.token },
+        body: JSON.stringify({
+          method: 'browser_open_url',
+          params: { url: 'https://consent.example/', wait_ms: 500, consent_wait_ms: 5000 },
+        }),
+        signal: controller.signal,
+      }).catch(() => null);
+
+      await openEntered;
+      controller.abort();
+      await pending;
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(receivedCancels.length, 1);
+    } finally {
+      if (ext) ext.close();
       await bridge.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

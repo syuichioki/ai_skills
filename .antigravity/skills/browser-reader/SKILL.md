@@ -14,18 +14,18 @@ description: Read-only access to a small number of specific pages (typically 1-3
 
 1. Check connection status with `browser_status` when unsure whether the Chrome/Edge extension is connected.
 2. List explicitly shared or awaiting tabs with `browser_list_tabs`. Unshared personal tabs are never visible.
-3. Open a specific URL with `browser_open_url` (only `http:` / `https:`). Already-shared tabs with the same URL are reused; otherwise a new tab opens without touching unshared tabs. The concurrent AI-opened tab limit defaults to 3.
+3. Open a specific URL with `browser_open_url` (only `http:` / `https:`). If a tab with the same URL is already open, it is reused while preserving `openedBy: "user"`; otherwise a new tab opens without touching unshared tabs. The concurrent AI-opened tab limit defaults to 3. When consent or verification is needed, the browser window is brought to the foreground and `browser_open_url` waits up to `consent_wait_ms` (default 30s) so reading can continue automatically once approved.
 4. Read approved tabs with read-only tools:
    - `browser_inspect_dom`: lightweight DOM tree summary (`tag`, `id`, `class`, text preview) for structure investigation.
    - `browser_query_elements`: CSS selector query returning text, requested attributes, and optional truncated `outerHTML`.
    - `browser_get_text`: extract Markdown or plain text with `offset` / `max_chars` chunking.
-5. Close tabs you opened with `browser_close_tab` when finished. User-opened tabs cannot be closed by this tool.
+5. Only close tabs with `openedBy: "ai"` using `browser_close_tab` when finished. Never close tabs with `openedBy: "user"` (tabs that were already open before the request).
 
 ## Human-in-the-loop stop rule
 
 - If `browser_open_url` or any read tool returns `status: "needs_human_verification"`, stop immediately and ask the user to complete the Cloudflare/human check in the browser window. Never loop, retry automatically, or attempt to bypass challenges.
-- If it returns `status: "awaiting_user_consent"`, stop immediately and ask the user to choose one of the consent bar options in the browser (`このタブだけ許可` / `このドメインを今後自動許可` / `拒否`).
-- After the user confirms completion, resume reading that same `tab_id`.
+- If `browser_open_url` returns `status: "ready"` after waiting for consent approval, continue reading that same `tab_id` immediately without asking the user to confirm again.
+- If it still returns `status: "awaiting_user_consent"` (for example, consent wait timed out), stop immediately and ask the user to choose one of the consent bar options in the browser (`このタブだけ許可` / `このドメインを今後自動許可` / `拒否`). After the user confirms completion, resume reading that same `tab_id`.
 
 ## Setup note
 

@@ -156,6 +156,14 @@ export function createBridgeServer({
           settled = true;
           client.pending.delete(id);
           cleanup();
+          // 拡張側の承認待ちタイマー等も即座に解除できるようキャンセル通知を送る
+          if (!client.ws.closed) {
+            try {
+              client.ws.sendText(JSON.stringify({ type: 'rpc_cancel', id }));
+            } catch {
+              // 送信失敗時は無視してそのまま中断エラーを返す
+            }
+          }
           reject(createAbortError());
         };
         signal.addEventListener('abort', onAbort, { once: true });
@@ -291,6 +299,9 @@ export function createBridgeServer({
     }
 
     const targetMatchUrl = normalizeUrlForMatch(params?.url);
+    const waitMs = typeof params?.wait_ms === 'number' ? params.wait_ms : 6000;
+    const consentWaitMs = typeof params?.consent_wait_ms === 'number' ? Math.max(0, params.consent_wait_ms) : 0;
+    const timeoutMs = Math.max(rpcTimeoutMs, waitMs + consentWaitMs + 8000);
     let healthyCandidates = ordered;
     let firstListError = null;
 
@@ -342,9 +353,22 @@ export function createBridgeServer({
               normalizeUrlForMatch(t.url) === targetMatchUrl,
           );
           if (fresh) {
+            // 確認待ちタブかつ承認待機指定がある場合は対象ブラウザへ転送して前面化・承認待機を行う
+            if (fresh.state === 'awaiting_user_consent' && consentWaitMs > 0) {
+              const awaited = await sendClientRpc(client, 'open_url', params, timeoutMs, { signal });
+              if (awaited && typeof awaited.tabId === 'number') {
+                return {
+                  ...awaited,
+                  tab_id: `${client.id}:${awaited.tabId}`,
+                  browser: client.browserName,
+                };
+              }
+              return awaited;
+            }
             return {
               status: fresh.state === 'shared' ? 'ready' : fresh.state,
               reused: true,
+              openedBy: fresh.openedBy,
               tab_id: `${client.id}:${fresh.tabId}`,
               browser: client.browserName,
               url: fresh.url,
@@ -363,8 +387,6 @@ export function createBridgeServer({
     }
 
     // 共有済みタブに無い場合は健全な最新接続ブラウザから開く（送信後の成否不明時は別ブラウザで重複作成しない）
-    const waitMs = typeof params?.wait_ms === 'number' ? params.wait_ms : 6000;
-    const timeoutMs = Math.max(rpcTimeoutMs, waitMs + 8000);
     let lastConnectionError = null;
     for (const candidate of healthyCandidates) {
       if (signal?.aborted) throw createAbortError();

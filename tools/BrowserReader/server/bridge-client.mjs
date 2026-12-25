@@ -121,6 +121,16 @@ export async function callBridgeRpc({
     throw createProtocolError(ERROR_CODES.INTERNAL_ERROR, 'リクエストがキャンセルされました。');
   }
 
+  const effectiveTimeoutMs =
+    method === 'browser_open_url'
+      ? Math.max(
+          timeoutMs,
+          (typeof params?.wait_ms === 'number' ? params.wait_ms : 6000) +
+            (typeof params?.consent_wait_ms === 'number' ? Math.max(0, params.consent_wait_ms) : 30000) +
+            15000,
+        )
+      : timeoutMs;
+
   let resp;
   try {
     resp = await fetch(`http://127.0.0.1:${config.port}/rpc`, {
@@ -130,7 +140,7 @@ export async function callBridgeRpc({
         'X-Bridge-Token': config.token,
       },
       body: JSON.stringify({ method, params }),
-      signal: createRequestSignal(timeoutMs, signal),
+      signal: createRequestSignal(effectiveTimeoutMs, signal),
     });
   } catch (err) {
     throw createProtocolError(

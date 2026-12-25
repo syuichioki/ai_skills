@@ -12,6 +12,7 @@ const BACKGROUND_SRC = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf
 
 function createMockChromeEnvironment({
   initialTabs = [],
+  initialWindows = [],
   initialSettings = undefined,
   onCreateTab = undefined,
   onGetTab = undefined,
@@ -26,6 +27,13 @@ function createMockChromeEnvironment({
   let nextDocId = 1;
   const tabs = new Map();
   const docIds = new Map();
+  const windows = new Map();
+  const windowUpdateCalls = [];
+  const tabUpdateCalls = [];
+
+  for (const w of initialWindows) {
+    windows.set(w.id, { state: 'normal', focused: false, ...w });
+  }
 
   function setTab(t) {
     const record = { status: 'complete', title: t.title || '', ...t };
@@ -146,6 +154,7 @@ function createMockChromeEnvironment({
         return { ...setTab({ id: ++nextTabId, url, title: `Title: ${url}`, status: 'complete', active }) };
       },
       update: async (tabId, patch) => {
+        tabUpdateCalls.push({ tabId, patch });
         const t = tabs.get(tabId);
         if (!t) throw new Error(`No tab with id ${tabId}`);
         Object.assign(t, patch);
@@ -166,6 +175,20 @@ function createMockChromeEnvironment({
           const idx = listeners.onTabUpdated.indexOf(fn);
           if (idx >= 0) listeners.onTabUpdated.splice(idx, 1);
         },
+      },
+    },
+    windows: {
+      get: async (windowId) => {
+        const w = windows.get(windowId);
+        if (!w) throw new Error(`No window with id ${windowId}`);
+        return { ...w };
+      },
+      update: async (windowId, patch) => {
+        windowUpdateCalls.push({ windowId, patch });
+        const w = windows.get(windowId) || { id: windowId, state: 'normal', focused: false };
+        Object.assign(w, patch);
+        windows.set(windowId, w);
+        return { ...w };
       },
     },
     scripting: {
@@ -255,6 +278,7 @@ function createMockChromeEnvironment({
     RegExp,
     Error,
     Uint8Array,
+    AbortController,
     WebSocket: MockWebSocket,
     console,
     navigator: { userAgent: 'Chrome/140.0.0.0' },
@@ -312,6 +336,9 @@ function createMockChromeEnvironment({
     api,
     tabs,
     docIds,
+    windows,
+    windowUpdateCalls,
+    tabUpdateCalls,
     localStore,
     badges,
     removedTabs,
@@ -957,10 +984,13 @@ describe('Extension background.js security and concurrency regressions', () => {
       url: 'https://reuse-race.example/page',
       wait_ms: 500,
     });
-    // 共有解除済みのタブ 60 は再利用されず、非公開タイトルも返らないこと
-    assert.notEqual(resp.tabId, 60);
+    // 共有解除済みのタブ 60 は旧共有状態として再利用されず、非公開タイトルも返らないこと
+    // （既存ユーザータブ自体は重複作成を避けて確認バー待ちとして再アタッチされる）
+    assert.equal(resp.status, 'awaiting_user_consent');
     assert.equal(resp.reused, undefined);
+    assert.equal(resp.openedBy, 'user');
     assert.equal(resp.title, '');
+    assert.doesNotMatch(JSON.stringify(resp), /Private Reuse Title/);
 
     // 再利用確認中に拒否ドメインが追加された場合は DOMAIN_DENIED で拒否されること
     let denyArmed = false;
@@ -1026,5 +1056,237 @@ describe('Extension background.js security and concurrency regressions', () => {
     const saved = await env.api.readSettings();
     assert.ok(saved.denyDomains.includes('deny-a.example'));
     assert.ok(saved.denyDomains.includes('deny-b.example'));
+  });
+
+  it('brings minimized browser window to foreground on awaiting_user_consent and needs_human_verification', async () => {
+    const env = createMockChromeEnvironment({
+      initialWindows: [{ id: 5, state: 'minimized', focused: false }],
+      onCreateTab: async ({ url, active, allocateId }) => ({
+        id: allocateId(),
+        windowId: 5,
+        url,
+        title: 'Consent Site',
+        status: 'complete',
+        active,
+      }),
+      onExecuteScript: async () => ({ isChallenge: false }),
+    });
+
+    const consentResp = await env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://front-consent.example/',
+      wait_ms: 500,
+    });
+    assert.equal(consentResp.status, 'awaiting_user_consent');
+    assert.ok(env.tabUpdateCalls.some((c) => c.tabId === consentResp.tabId && c.patch.active === true));
+    assert.ok(
+      env.windowUpdateCalls.some(
+        (c) => c.windowId === 5 && c.patch.state === 'normal' && c.patch.focused === true && c.patch.drawAttention === true,
+      ),
+    );
+
+    const envCf = createMockChromeEnvironment({
+      initialWindows: [{ id: 6, state: 'minimized', focused: false }],
+      onCreateTab: async ({ url, active, allocateId }) => ({
+        id: allocateId(),
+        windowId: 6,
+        url,
+        title: 'Just a moment...',
+        status: 'complete',
+        active,
+      }),
+      onExecuteScript: async () => ({ isChallenge: true, provider: 'cloudflare', reason: 'widget' }),
+    });
+    const cfResp = await envCf.api.dispatchExtensionRpc('open_url', {
+      url: 'https://front-cf.example/',
+      wait_ms: 500,
+    });
+    assert.equal(cfResp.status, 'needs_human_verification');
+    assert.ok(
+      envCf.windowUpdateCalls.some(
+        (c) => c.windowId === 6 && c.patch.state === 'normal' && c.patch.focused === true && c.patch.drawAttention === true,
+      ),
+    );
+  });
+
+  it('auto-continues open_url after consent approval, handles deny/timeout/close, and re-checks denyDomains', async () => {
+    const env = createMockChromeEnvironment({
+      initialWindows: [{ id: 9, state: 'normal', focused: false }],
+      onCreateTab: async ({ url, active, allocateId }) => ({
+        id: allocateId(),
+        windowId: 9,
+        url,
+        title: 'Approved Page Title',
+        status: 'complete',
+        active,
+      }),
+      onExecuteScript: async () => ({ isChallenge: false }),
+    });
+
+    // 1) 承認されると自動的に status: 'ready' + title が返る
+    const pendingApprove = env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://auto-approve.example/article',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const call1 = env.consentBarCalls[0];
+    await env.sendRuntimeMessage(
+      {
+        type: 'consent_decision',
+        decision: 'allow_tab',
+        nonce: call1.nonce,
+        shownOrigin: 'https://auto-approve.example',
+        shownUrl: 'https://auto-approve.example/article',
+      },
+      { tab: { id: call1.tabId }, frameId: 0, documentId: call1.documentId, url: 'https://auto-approve.example/article' },
+    );
+    const approved = await pendingApprove;
+    assert.equal(approved.status, 'ready');
+    assert.equal(approved.tabId, call1.tabId);
+    assert.equal(approved.title, 'Approved Page Title');
+
+    // 2) 拒否すると USER_DENIED を返す
+    const pendingDeny = env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://auto-deny.example/page',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const call2 = env.consentBarCalls[1];
+    await env.sendRuntimeMessage(
+      {
+        type: 'consent_decision',
+        decision: 'deny',
+        nonce: call2.nonce,
+        shownOrigin: 'https://auto-deny.example',
+        shownUrl: 'https://auto-deny.example/page',
+      },
+      { tab: { id: call2.tabId }, frameId: 0, documentId: call2.documentId, url: 'https://auto-deny.example/page' },
+    );
+    await assert.rejects(() => pendingDeny, (err) => err.code === 'USER_DENIED');
+
+    // 3) タイムアウト時は awaiting_user_consent（title: ''）を返す
+    const timedOut = await env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://auto-timeout.example/page',
+      wait_ms: 500,
+      consent_wait_ms: 60,
+    });
+    assert.equal(timedOut.status, 'awaiting_user_consent');
+    assert.equal(timedOut.title, '');
+
+    // 4) 待機中にタブが閉じられたら TAB_NOT_SHARED で終了する
+    const envClose = createMockChromeEnvironment({
+      onExecuteScript: async () => ({ isChallenge: false }),
+    });
+    const pendingClose = envClose.api.dispatchExtensionRpc('open_url', {
+      url: 'https://auto-close.example/page',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    envClose.emitTabRemoved(envClose.consentBarCalls[0].tabId);
+    await assert.rejects(() => pendingClose, (err) => err.code === 'TAB_NOT_SHARED');
+
+    // 5) 承認直後に denyDomains へ追加されていたら DOMAIN_DENIED で拒否する
+    const envPolicy = createMockChromeEnvironment({
+      onExecuteScript: async () => ({ isChallenge: false }),
+    });
+    const pendingPolicy = envPolicy.api.dispatchExtensionRpc('open_url', {
+      url: 'https://auto-policy-deny.example/page',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const callP = envPolicy.consentBarCalls[0];
+    envPolicy.localStore.browserReaderSettings = {
+      autoAllowDomains: [],
+      denyDomains: ['auto-policy-deny.example'],
+      maxAiTabs: 3,
+    };
+    await envPolicy.sendRuntimeMessage(
+      {
+        type: 'consent_decision',
+        decision: 'allow_tab',
+        nonce: callP.nonce,
+        shownOrigin: 'https://auto-policy-deny.example',
+        shownUrl: 'https://auto-policy-deny.example/page',
+      },
+      { tab: { id: callP.tabId }, frameId: 0, documentId: callP.documentId, url: 'https://auto-policy-deny.example/page' },
+    );
+    await assert.rejects(() => pendingPolicy, (err) => err.code === 'DOMAIN_DENIED');
+  });
+
+  it('reuses an existing unshared user tab without marking it AI-owned and never closes it', async () => {
+    let createdCount = 0;
+    const env = createMockChromeEnvironment({
+      initialWindows: [{ id: 7, state: 'minimized', focused: false }],
+      initialTabs: [
+        { id: 70, windowId: 7, url: 'https://hameln.example/novel/32.html', title: 'Hameln Ep 32', active: true },
+        { id: 71, windowId: 7, url: 'https://hameln-deny.example/page', title: 'Hameln Deny', active: false },
+      ],
+      onCreateTab: async ({ url, active, allocateId }) => {
+        createdCount += 1;
+        return { id: allocateId(), windowId: 7, url, title: url, status: 'complete', active };
+      },
+      onExecuteScript: async () => ({ isChallenge: false }),
+    });
+
+    const pendingUserTab = env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://hameln.example/novel/32.html',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(createdCount, 0);
+    assert.ok(env.windowUpdateCalls.some((c) => c.windowId === 7 && c.patch.state === 'normal' && c.patch.focused === true));
+
+    const call70 = env.consentBarCalls.find((c) => c.tabId === 70);
+    assert.ok(call70);
+    await env.sendRuntimeMessage(
+      {
+        type: 'consent_decision',
+        decision: 'allow_tab',
+        nonce: call70.nonce,
+        shownOrigin: 'https://hameln.example',
+        shownUrl: 'https://hameln.example/novel/32.html',
+      },
+      { tab: { id: 70 }, frameId: 0, documentId: call70.documentId, url: 'https://hameln.example/novel/32.html' },
+    );
+
+    const attached = await pendingUserTab;
+    assert.equal(attached.status, 'ready');
+    assert.equal(attached.tabId, 70);
+    assert.equal(attached.openedBy, 'user');
+    assert.equal(attached.reused, true);
+    assert.equal((await env.api.readAiOpenedTabs())['70'], undefined);
+
+    await assert.rejects(
+      () => env.api.dispatchExtensionRpc('close_tab', { tabId: 70 }),
+      (err) => err.code === 'CANNOT_CLOSE_USER_TAB',
+    );
+    assert.ok(env.tabs.has(70));
+
+    // 既存ユーザータブで拒否した場合もタブ自体は閉じない
+    const pendingUserDeny = env.api.dispatchExtensionRpc('open_url', {
+      url: 'https://hameln-deny.example/page',
+      wait_ms: 500,
+      consent_wait_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const call71 = env.consentBarCalls.find((c) => c.tabId === 71);
+    assert.ok(call71);
+    await env.sendRuntimeMessage(
+      {
+        type: 'consent_decision',
+        decision: 'deny',
+        nonce: call71.nonce,
+        shownOrigin: 'https://hameln-deny.example',
+        shownUrl: 'https://hameln-deny.example/page',
+      },
+      { tab: { id: 71 }, frameId: 0, documentId: call71.documentId, url: 'https://hameln-deny.example/page' },
+    );
+    await assert.rejects(() => pendingUserDeny, (err) => err.code === 'USER_DENIED');
+    assert.ok(env.tabs.has(71));
+    assert.deepEqual(env.removedTabs, []);
   });
 });

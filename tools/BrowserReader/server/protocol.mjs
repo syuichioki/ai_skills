@@ -37,6 +37,7 @@ export const ERROR_CODES = Object.freeze({
   TAB_NOT_SHARED: 'TAB_NOT_SHARED',
   CANNOT_CLOSE_USER_TAB: 'CANNOT_CLOSE_USER_TAB',
   CONSENT_UI_INJECTION_FAILED: 'CONSENT_UI_INJECTION_FAILED',
+  USER_DENIED: 'USER_DENIED',
   RPC_TIMEOUT: 'RPC_TIMEOUT',
   UNAUTHORIZED: 'UNAUTHORIZED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
@@ -146,7 +147,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'browser_open_url',
     description:
-      "Open a specific URL in the user's real browser for read-only inspection (e.g., Cloudflare-gated or live-DOM pages). For a small number of specific pages only (typically 1-3); NEVER use for bulk crawling or exhaustive data collection. Reuses an already-shared tab with the same URL; otherwise opens a new tab without touching unshared tabs.",
+      "Open a specific URL in the user's real browser for read-only inspection (e.g., Cloudflare-gated or live-DOM pages). For a small number of specific pages only (typically 1-3); NEVER use for bulk crawling or exhaustive data collection. Reuses an already-open tab with the same URL (keeping openedBy=\"user\" for user tabs so they are never closed by AI). When consent is needed, brings the browser to the foreground and waits up to consent_wait_ms so reading can continue automatically after approval.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -160,6 +161,13 @@ export const TOOLS = Object.freeze([
           minimum: 500,
           maximum: 10000,
           default: 6000,
+        },
+        consent_wait_ms: {
+          type: 'integer',
+          description: 'Milliseconds to wait for user consent approval on first-time domains so reading can continue automatically (default 30000, range 0-60000).',
+          minimum: 0,
+          maximum: 60000,
+          default: 30000,
         },
       },
       required: ['url'],
@@ -336,6 +344,12 @@ export function validateToolArgs(toolName, rawArgs) {
           defaultValue: 6000,
           min: 500,
           max: 10000,
+        }),
+        consent_wait_ms: clampInteger(args.consent_wait_ms, {
+          name: 'consent_wait_ms',
+          defaultValue: 30000,
+          min: 0,
+          max: 60000,
         }),
       };
 

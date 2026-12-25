@@ -36,6 +36,83 @@ let tabStateLock = Promise.resolve();
 let settingsLock = Promise.resolve();
 let openUrlLock = Promise.resolve();
 const inFlightOpenPromises = new Map();
+const pendingConsentWaiters = new Map();
+const pendingRpcAborts = new Map();
+
+function resolveConsentWaiters(tabId, result) {
+  const waiters = pendingConsentWaiters.get(tabId);
+  if (!waiters || waiters.size === 0) return;
+  pendingConsentWaiters.delete(tabId);
+  for (const waiter of [...waiters]) {
+    waiter.cleanup();
+    waiter.resolve(result);
+  }
+}
+
+function waitForConsentDecision(tabId, timeoutMs, signal) {
+  if (signal?.aborted) {
+    return Promise.resolve({ outcome: 'cancelled' });
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.resolve({ outcome: 'timeout' });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let onAbort = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ outcome: 'timeout' }), timeoutMs);
+    const waiter = { resolve: finish, cleanup };
+    function cleanup() {
+      clearTimeout(timer);
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+        onAbort = null;
+      }
+      const set = pendingConsentWaiters.get(tabId);
+      if (set) {
+        set.delete(waiter);
+        if (set.size === 0) pendingConsentWaiters.delete(tabId);
+      }
+    }
+    if (signal) {
+      onAbort = () => finish({ outcome: 'cancelled' });
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    if (!pendingConsentWaiters.has(tabId)) {
+      pendingConsentWaiters.set(tabId, new Set());
+    }
+    pendingConsentWaiters.get(tabId).add(waiter);
+  });
+}
+
+async function bringTabToForeground(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    await chrome.tabs.update(tabId, { active: true });
+    if (tab?.windowId !== undefined && chrome.windows && typeof chrome.windows.update === 'function') {
+      let isMinimized = false;
+      if (typeof chrome.windows.get === 'function') {
+        try {
+          const win = await chrome.windows.get(tab.windowId);
+          isMinimized = win?.state === 'minimized';
+        } catch {
+          isMinimized = false;
+        }
+      }
+      const patch = isMinimized
+        ? { state: 'normal', focused: true, drawAttention: true }
+        : { focused: true, drawAttention: true };
+      await chrome.windows.update(tab.windowId, patch);
+    }
+  } catch {
+    // ウィンドウ前面化に失敗しても承認・確認フロー本体は中断しない
+  }
+}
 
 function withTabStateLock(fn) {
   const run = tabStateLock.then(() => fn());
@@ -162,7 +239,7 @@ async function setBadgeForTab(tabId, state) {
  * 状態世代（version）による CAS 書き込みを行う
  * expectedVersion が指定されていて現在世代と異なる場合は古い更新を破棄する
  */
-async function setTabStateWithResult(tabId, entry, { expectedVersion } = {}) {
+async function setTabStateWithResult(tabId, entry, { expectedVersion, waiterOutcome = 'revoked' } = {}) {
   const outcome = await withTabStateLock(async () => {
     const bundle = await readSessionBundle();
     const key = String(tabId);
@@ -216,6 +293,9 @@ async function setTabStateWithResult(tabId, entry, { expectedVersion } = {}) {
   });
 
   if (outcome.applied) {
+    if (entry === null) {
+      resolveConsentWaiters(tabId, { outcome: waiterOutcome });
+    }
     await setBadgeForTab(tabId, outcome.badgeState);
   }
   return outcome;
@@ -271,6 +351,7 @@ async function removeClosedTabRecord(tabId) {
       [SESSION_KEY_AI_TABS]: bundle.aiTabs,
     });
   });
+  resolveConsentWaiters(tabId, { outcome: 'closed' });
   await setBadgeForTab(tabId, null);
 }
 
@@ -498,14 +579,24 @@ async function handleBridgeMessage(ws, raw) {
     return;
   }
 
+  if (msg.type === 'rpc_cancel' && typeof msg.id === 'string') {
+    const controller = pendingRpcAborts.get(msg.id);
+    if (controller) {
+      controller.abort();
+    }
+    return;
+  }
+
   if (msg.type === 'rpc_request' && typeof msg.id === 'string') {
+    const controller = new AbortController();
+    pendingRpcAborts.set(msg.id, controller);
     try {
-      const result = await dispatchExtensionRpc(msg.method, msg.params ?? {});
-      if (ws.readyState === WebSocket.OPEN) {
+      const result = await dispatchExtensionRpc(msg.method, msg.params ?? {}, { signal: controller.signal });
+      if (ws.readyState === WebSocket.OPEN && !controller.signal.aborted) {
         ws.send(JSON.stringify({ type: 'rpc_response', id: msg.id, ok: true, result }));
       }
     } catch (err) {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === WebSocket.OPEN && !controller.signal.aborted) {
         ws.send(
           JSON.stringify({
             type: 'rpc_response',
@@ -518,6 +609,10 @@ async function handleBridgeMessage(ws, raw) {
             },
           }),
         );
+      }
+    } finally {
+      if (pendingRpcAborts.get(msg.id) === controller) {
+        pendingRpcAborts.delete(msg.id);
       }
     }
   }
@@ -904,8 +999,10 @@ async function evaluateManagedTabState(tabId, { expectedVersion } = {}) {
       { expectedVersion: targetVersion },
     );
     if (!res.applied) return { status: 'stale', tabId };
+    await bringTabToForeground(tabId);
     return {
       status: 'needs_human_verification',
+      openedBy,
       tabId,
       url: requestedUrlForOrigin,
       title: '',
@@ -937,18 +1034,21 @@ async function evaluateManagedTabState(tabId, { expectedVersion } = {}) {
     return {
       status: 'ready',
       reused: false,
+      openedBy,
       tabId,
       url,
       title,
     };
   }
 
-  // ユーザーが手動共有したタブが別オリジンへ遷移していた場合は自動解除する
-  if (openedBy === 'user') {
+  // ユーザーが手動共有済みのタブが別オリジンへ遷移していた場合のみ自動解除する
+  // （既存の未共有ユーザータブを open_url で初回アタッチした場合は approvedOrigin === null のため確認バーへ進む）
+  if (openedBy === 'user' && approvedOrigin) {
     const res = await setTabStateWithResult(tabId, null, { expectedVersion: targetVersion });
     if (!res.applied) return { status: 'stale', tabId };
     return {
       status: 'revoked',
+      openedBy,
       tabId,
       url: previousRequestedUrl || '',
       title: '',
@@ -1002,8 +1102,10 @@ async function evaluateManagedTabState(tabId, { expectedVersion } = {}) {
     }
   }
 
+  await bringTabToForeground(tabId);
   return {
     status: 'awaiting_user_consent',
+    openedBy,
     tabId,
     url: requestedUrlForOrigin,
     title: '',
@@ -1011,7 +1113,7 @@ async function evaluateManagedTabState(tabId, { expectedVersion } = {}) {
   };
 }
 
-async function dispatchExtensionRpc(method, params) {
+async function dispatchExtensionRpc(method, params, { signal } = {}) {
   const settings = await readSettings();
   const bundle = await pruneClosedTabs();
   const states = bundle.states;
@@ -1048,6 +1150,8 @@ async function dispatchExtensionRpc(method, params) {
   if (method === 'open_url') {
     const targetUrl = String(params.url || '');
     const waitMs = typeof params.wait_ms === 'number' ? params.wait_ms : 6000;
+    const consentWaitMs =
+      typeof params.consent_wait_ms === 'number' && params.consent_wait_ms > 0 ? params.consent_wait_ms : 0;
     const policy = classifyUrlPolicy(targetUrl, settings);
     if (policy === 'invalid_scheme') {
       throw makeExtError('INVALID_URL_SCHEME', `許可されていない URL スキームです: ${targetUrl}`);
@@ -1056,8 +1160,57 @@ async function dispatchExtensionRpc(method, params) {
       throw makeExtError('DOMAIN_DENIED', `拒否リストに含まれるドメインのため開けません: ${targetUrl}`);
     }
 
+    async function awaitConsentAndFinalize(tabId, fallbackResponse, { attachedExistingUserTab = false } = {}) {
+      if (consentWaitMs <= 0) {
+        return fallbackResponse;
+      }
+      await bringTabToForeground(tabId);
+      const waitRes = await waitForConsentDecision(tabId, consentWaitMs, signal);
+      if (waitRes.outcome === 'timeout') {
+        return fallbackResponse;
+      }
+      if (waitRes.outcome === 'denied') {
+        throw makeExtError('USER_DENIED', 'ユーザーが確認バーでこのページの共有を拒否しました。');
+      }
+      if (waitRes.outcome === 'cancelled') {
+        throw makeExtError('INTERNAL_ERROR', 'リクエストがキャンセルされました。');
+      }
+      if (waitRes.outcome !== 'approved') {
+        throw makeExtError('TAB_NOT_SHARED', '承認待ち中にタブが閉じられたか共有対象から外れました。');
+      }
+      const [finalStates, finalSettings] = await Promise.all([readTabStates(), readSettings()]);
+      const finalEntry = finalStates[String(tabId)];
+      if (!finalEntry || finalEntry.state !== 'shared') {
+        throw makeExtError('TAB_NOT_SHARED', '承認後の共有状態を確認できませんでした。');
+      }
+      let live;
+      try {
+        live = await chrome.tabs.get(tabId);
+      } catch {
+        await removeClosedTabRecord(tabId);
+        throw makeExtError('TAB_NOT_SHARED', '承認後にタブが閉じられました。');
+      }
+      const liveUrl = live.url || finalEntry.url;
+      const finalPolicy = classifyUrlPolicy(liveUrl, finalSettings);
+      if (finalPolicy === 'denied' || finalPolicy === 'invalid_scheme') {
+        await setTabStateWithResult(tabId, null, { expectedVersion: finalEntry.version });
+        throw makeExtError(
+          finalPolicy === 'denied' ? 'DOMAIN_DENIED' : 'INVALID_URL_SCHEME',
+          '許可ポリシーが変更され、このページは読み取り対象外になりました。',
+        );
+      }
+      return {
+        status: 'ready',
+        reused: attachedExistingUserTab,
+        openedBy: finalEntry.openedBy,
+        tabId,
+        url: liveUrl,
+        title: live.title || finalEntry.title || '',
+      };
+    }
+
     const matchUrl = normalizeUrlForMatch(targetUrl);
-    // 共有済み・確認待ち・読み込み中タブ再利用確認〜AI タブ上限確認〜タブ作成〜登録を直列化する
+    // 共有済み・確認待ち・読み込み中タブ再利用確認〜既存ユーザータブ連携〜AI タブ上限確認〜タブ作成を直列化する
     const reservation = await withOpenUrlLock(async () => {
       const latestSettings = await readSettings();
       if (classifyUrlPolicy(targetUrl, latestSettings) === 'denied') {
@@ -1093,6 +1246,7 @@ async function dispatchExtensionRpc(method, params) {
               response: {
                 status: 'ready',
                 reused: true,
+                openedBy: candidateEntry.openedBy,
                 tabId: entry.tabId,
                 url: liveUrl,
                 title: reconciled.live.title || candidateEntry.title || '',
@@ -1112,17 +1266,27 @@ async function dispatchExtensionRpc(method, params) {
           return { reused: true, joinTabId: entry.tabId };
         }
         if (candidateEntry.state === 'awaiting_user_consent') {
+          const fallbackResponse = {
+            status: 'awaiting_user_consent',
+            reused: true,
+            openedBy: candidateEntry.openedBy,
+            tabId: entry.tabId,
+            url: reqUrl,
+            title: '',
+            message: '初回ドメインのため、ページ上部の確認バーで [このタブだけ許可 / このドメインを今後自動許可 / 拒否] を選択してください。',
+          };
+          if (consentWaitMs > 0) {
+            return {
+              reused: true,
+              awaitConsentTabId: entry.tabId,
+              attachedExistingUserTab: candidateEntry.openedBy === 'user',
+              response: fallbackResponse,
+            };
+          }
           return {
             reused: true,
             expectedVersion: candidateEntry.version,
-            response: {
-              status: 'awaiting_user_consent',
-              reused: true,
-              tabId: entry.tabId,
-              url: reqUrl,
-              title: '',
-              message: '初回ドメインのため、ページ上部の確認バーで [このタブだけ許可 / このドメインを今後自動許可 / 拒否] を選択してください。',
-            },
+            response: fallbackResponse,
           };
         }
         if (candidateEntry.state === 'needs_human_verification') {
@@ -1132,12 +1296,49 @@ async function dispatchExtensionRpc(method, params) {
             response: {
               status: 'needs_human_verification',
               reused: true,
+              openedBy: candidateEntry.openedBy,
               tabId: entry.tabId,
               url: reqUrl,
               title: '',
               message: 'Cloudflare 等の人間確認画面を検知しました。ブラウザ上で手動チェックを完了した後、ユーザーに確認してから再度読み取ってください。',
             },
           };
+        }
+      }
+
+      // すでに開いている未共有のユーザータブに同一 URL があれば、aiOpenedTabs に登録せず再利用して閉じない
+      if (matchUrl && chrome.tabs && typeof chrome.tabs.query === 'function') {
+        const allTabs = await chrome.tabs.query({});
+        const matches = allTabs.filter(
+          (t) =>
+            Number.isInteger(t?.id) &&
+            !latestBundle.states[String(t.id)] &&
+            normalizeUrlForMatch(t.url) === matchUrl,
+        );
+        if (matches.length > 0) {
+          const existingTab = matches.find((t) => t.active) || matches[0];
+          const targetOrigin = getOriginSafe(targetUrl);
+          const staged = await setTabStateWithResult(existingTab.id, {
+            state: 'opening',
+            awaitingLoad: false,
+            approvedOrigin: null,
+            url: targetUrl,
+            requestedUrl: targetUrl,
+            requestedOrigin: targetOrigin,
+            origin: targetOrigin,
+            title: '',
+            consentNonce: null,
+            consentOrigin: null,
+            consentDocumentId: null,
+          });
+          if (staged.applied) {
+            return {
+              reused: false,
+              attachedExistingUserTab: true,
+              tabId: existingTab.id,
+              version: staged.version,
+            };
+          }
         }
       }
 
@@ -1164,47 +1365,62 @@ async function dispatchExtensionRpc(method, params) {
         consentOrigin: null,
         consentDocumentId: null,
       });
-      return { reused: false, tabId: created.id, version: initialRecord.version };
+      return { reused: false, attachedExistingUserTab: false, tabId: created.id, version: initialRecord.version };
     });
 
     if (reservation.reused) {
+      if (reservation.awaitConsentTabId !== undefined) {
+        return awaitConsentAndFinalize(reservation.awaitConsentTabId, reservation.response, {
+          attachedExistingUserTab: reservation.attachedExistingUserTab,
+        });
+      }
       if (reservation.joinTabId !== undefined) {
         const pendingOpen = inFlightOpenPromises.get(reservation.joinTabId);
+        let joinedResult;
         if (pendingOpen) {
-          const joined = await pendingOpen;
-          return { ...joined, reused: true };
+          joinedResult = { ...(await pendingOpen), reused: true };
+        } else {
+          const latestStates = await readTabStates();
+          const latest = latestStates[String(reservation.joinTabId)];
+          if (!latest) {
+            throw makeExtError('TAB_NOT_SHARED', 'ページの評価中にタブが共有解除または閉じられました。');
+          }
+          if (latest.state === 'shared') {
+            joinedResult = {
+              status: 'ready',
+              reused: true,
+              openedBy: latest.openedBy,
+              tabId: reservation.joinTabId,
+              url: latest.url,
+              title: latest.title || '',
+            };
+          } else if (latest.state === 'opening') {
+            joinedResult = {
+              status: 'loading',
+              reused: true,
+              openedBy: latest.openedBy,
+              tabId: reservation.joinTabId,
+              url: latest.requestedUrl || latest.url,
+              title: '',
+              message: 'ページがまだ読み込み中です。読み込み完了後に再度確認してください。',
+            };
+          } else {
+            joinedResult = {
+              status: latest.state,
+              reused: true,
+              openedBy: latest.openedBy,
+              tabId: reservation.joinTabId,
+              url: latest.requestedUrl || latest.url,
+              title: '',
+            };
+          }
         }
-        const latestStates = await readTabStates();
-        const latest = latestStates[String(reservation.joinTabId)];
-        if (!latest) {
-          throw makeExtError('TAB_NOT_SHARED', 'ページの評価中にタブが共有解除または閉じられました。');
+        if (joinedResult.status === 'awaiting_user_consent' && consentWaitMs > 0) {
+          return awaitConsentAndFinalize(reservation.joinTabId, joinedResult, {
+            attachedExistingUserTab: joinedResult.openedBy === 'user',
+          });
         }
-        if (latest.state === 'shared') {
-          return {
-            status: 'ready',
-            reused: true,
-            tabId: reservation.joinTabId,
-            url: latest.url,
-            title: latest.title || '',
-          };
-        }
-        if (latest.state === 'opening') {
-          return {
-            status: 'loading',
-            reused: true,
-            tabId: reservation.joinTabId,
-            url: latest.requestedUrl || latest.url,
-            title: '',
-            message: 'ページがまだ読み込み中です。読み込み完了後に再度確認してください。',
-          };
-        }
-        return {
-          status: latest.state,
-          reused: true,
-          tabId: reservation.joinTabId,
-          url: latest.requestedUrl || latest.url,
-          title: '',
-        };
+        return joinedResult;
       }
       // 再利用応答の返却直前にも最新の共有状態・拒否設定を確認し、解除後のタイトル・URL 露出を防ぐ
       const [finalStates, finalSettings] = await Promise.all([readTabStates(), readSettings()]);
@@ -1228,6 +1444,9 @@ async function dispatchExtensionRpc(method, params) {
           '許可ポリシーが変更され、このページは対象外になりました。',
         );
       }
+      if (reservation.response.status === 'needs_human_verification') {
+        await bringTabToForeground(finalEntry.tabId);
+      }
       return reservation.response;
     }
 
@@ -1243,7 +1462,8 @@ async function dispatchExtensionRpc(method, params) {
         if (latest.state === 'shared') {
           return {
             status: 'ready',
-            reused: false,
+            reused: Boolean(reservation.attachedExistingUserTab),
+            openedBy: latest.openedBy,
             tabId: reservation.tabId,
             url: latest.url,
             title: latest.title || '',
@@ -1252,7 +1472,8 @@ async function dispatchExtensionRpc(method, params) {
         if (latest.state === 'opening') {
           return {
             status: 'loading',
-            reused: false,
+            reused: Boolean(reservation.attachedExistingUserTab),
+            openedBy: latest.openedBy,
             tabId: reservation.tabId,
             url: latest.requestedUrl || latest.url,
             title: '',
@@ -1260,8 +1481,10 @@ async function dispatchExtensionRpc(method, params) {
           };
         }
         if (latest.state === 'needs_human_verification') {
+          await bringTabToForeground(reservation.tabId);
           return {
             status: 'needs_human_verification',
+            openedBy: latest.openedBy,
             tabId: reservation.tabId,
             url: latest.requestedUrl || latest.url,
             title: '',
@@ -1271,6 +1494,8 @@ async function dispatchExtensionRpc(method, params) {
         if (latest.state === 'awaiting_user_consent') {
           return {
             status: 'awaiting_user_consent',
+            reused: Boolean(reservation.attachedExistingUserTab),
+            openedBy: latest.openedBy,
             tabId: reservation.tabId,
             url: latest.requestedUrl || latest.url,
             title: '',
@@ -1279,17 +1504,28 @@ async function dispatchExtensionRpc(method, params) {
         }
         throw makeExtError('TAB_NOT_SHARED', 'このタブは現在共有状態ではありません。');
       }
+      if (evalResult && evalResult.status === 'ready' && reservation.attachedExistingUserTab) {
+        return { ...evalResult, reused: true };
+      }
       return evalResult;
     })();
 
     inFlightOpenPromises.set(reservation.tabId, evalPromise);
+    let initialResult;
     try {
-      return await evalPromise;
+      initialResult = await evalPromise;
     } finally {
       if (inFlightOpenPromises.get(reservation.tabId) === evalPromise) {
         inFlightOpenPromises.delete(reservation.tabId);
       }
     }
+
+    if (initialResult && initialResult.status === 'awaiting_user_consent' && consentWaitMs > 0) {
+      return awaitConsentAndFinalize(reservation.tabId, initialResult, {
+        attachedExistingUserTab: Boolean(reservation.attachedExistingUserTab),
+      });
+    }
+    return initialResult;
   }
 
   if (method === 'inspect_dom' || method === 'query_elements' || method === 'get_text') {
@@ -1378,8 +1614,10 @@ async function dispatchExtensionRpc(method, params) {
       if (!changed.applied) {
         throw makeExtError('TAB_NOT_SHARED', 'このタブの共有状態が変更されたため処理を中断しました。');
       }
+      await bringTabToForeground(tabId);
       return {
         status: 'needs_human_verification',
+        openedBy: latestEntry.openedBy,
         tabId,
         url: atomicResult.url || live.url || latestEntry.url,
         title: '',
@@ -1605,7 +1843,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const decision = message.decision;
 
       if (decision === 'deny') {
-        const res = await setTabStateWithResult(tabId, null, { expectedVersion: entry.version });
+        const res = await setTabStateWithResult(tabId, null, {
+          expectedVersion: entry.version,
+          waiterOutcome: 'denied',
+        });
         if (res.applied) {
           const aiTabs = await readAiOpenedTabs();
           if (aiTabs[String(tabId)]) {
@@ -1664,6 +1905,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       }
 
+      resolveConsentWaiters(tabId, { outcome: 'approved' });
       sendResponse({ ok: true, decision });
       return;
     }
