@@ -214,7 +214,7 @@ function Get-SkillCatalogModel {
     }
     foreach ($sharedEntry in @($index.SharedComponentFiles)) {
         $relativePath = if ($sharedEntry -is [System.Collections.IDictionary]) { [string]$sharedEntry.File } else { [string]$sharedEntry }
-        $declaredIds = if ($sharedEntry -is [System.Collections.IDictionary]) { @($sharedEntry.Components | ForEach-Object { [string]$_ }) } else { @() }
+        $declaredIds = @(if ($sharedEntry -is [System.Collections.IDictionary]) { $sharedEntry.Components | ForEach-Object { [string]$_ } })
         $sharedIsNeeded = @($declaredIds | Where-Object { $neededSharedComponentIds.Contains($_) })
         if ($declaredIds.Count -gt 0 -and $sharedIsNeeded.Count -eq 0) { continue }
         $raw = Import-SkillCatalogDataFile -RepositoryRoot $RepositoryRoot -RelativePath $relativePath
@@ -307,7 +307,7 @@ function Ensure-SkillCatalogPackageLoaded {
     foreach ($componentId in @($definition.Package.Components)) { [void]$packageComponentIds.Add([string]$componentId) }
     foreach ($sharedEntry in @($Catalog.Index.SharedComponentFiles)) {
         $relativePath = if ($sharedEntry -is [System.Collections.IDictionary]) { [string]$sharedEntry.File } else { [string]$sharedEntry }
-        $declaredIds = if ($sharedEntry -is [System.Collections.IDictionary]) { @($sharedEntry.Components | ForEach-Object { [string]$_ }) } else { @() }
+        $declaredIds = @(if ($sharedEntry -is [System.Collections.IDictionary]) { $sharedEntry.Components | ForEach-Object { [string]$_ } })
         $sharedIsNeeded = @($declaredIds | Where-Object { $packageComponentIds.Contains($_) })
         if ($declaredIds.Count -gt 0 -and $sharedIsNeeded.Count -eq 0) { continue }
         $raw = Import-SkillCatalogDataFile -RepositoryRoot $RepositoryRoot -RelativePath $relativePath

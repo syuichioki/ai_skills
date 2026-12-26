@@ -18,6 +18,8 @@ if (-not (Get-Command New-SkillConsoleRenderer -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command Initialize-BrowserReaderRuntime -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'BrowserReaderSetup.ps1')
 }
+. (Join-Path $PSScriptRoot '../../tools/AiPeerReview/ReviewSettings.ps1')
+. (Join-Path $PSScriptRoot 'AiPeerReviewBootstrap.ps1')
 
 function Get-Sha256ForBytes {
     param([Parameter(Mandatory)][byte[]]$Bytes)
@@ -147,7 +149,13 @@ function Get-SkillComponentState {
                     $state = 'MissingRuntime'
                 }
             }
-            return [pscustomobject]@{ State = $state; Path = $destination; Expected = $expected; Actual = $actual }
+            $reviewer = if ($Component.ContainsKey('ReviewSource')) {
+                Get-AiPeerReviewSetting -Source $Component.ReviewSource -SkillDirectory $destination
+            }
+            if ($state -eq 'Installed' -and $Component.ContainsKey('ReviewSource') -and -not $reviewer) {
+                $state = 'MissingRuntime'
+            }
+            return [pscustomobject]@{ State = $state; Path = $destination; Expected = $expected; Actual = $actual; Reviewer = $reviewer }
         }
         'File' {
             $source = Join-Path $RepositoryRoot $Component.Source
@@ -733,7 +741,7 @@ function Remove-SkillComponentContent {
 }
 
 function Install-SkillComponentContent {
-    param([Parameter(Mandatory)][hashtable]$Component, [Parameter(Mandatory)]$Result, [Parameter(Mandatory)][string]$RepositoryRoot)
+    param([Parameter(Mandatory)][hashtable]$Component, [Parameter(Mandatory)]$Result, [Parameter(Mandatory)][string]$RepositoryRoot, [string]$Reviewer)
     if ($Component.Kind -eq 'GuidanceBlock') {
         Merge-GuidanceComponent -Component $Component -State $Result -RepositoryRoot $RepositoryRoot -DestinationRoot (Split-Path -Parent (Split-Path -Parent $Result.Path))
         return
@@ -764,6 +772,9 @@ function Install-SkillComponentContent {
             Remove-ManagedDirectoryContents -Path $Result.Path -ExpectedManifest $expected
         }
         Copy-DirectoryContents -Source (Join-Path $RepositoryRoot $Component.Source) -Destination $Result.Path
+        if ($Component.ContainsKey('ReviewSource')) {
+            [IO.File]::WriteAllText((Join-Path $Result.Path 'reviewer.txt'), $Reviewer)
+        }
         return
     }
 
@@ -790,10 +801,13 @@ function Invoke-SkillManagerOperation {
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][string]$DestinationRoot,
         [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target,
+        [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Reviewer,
         [switch]$Force,
         [switch]$PromptForForce,
         [switch]$NoBackup,
         [switch]$SkipBootstrap,
+        [switch]$NonInteractive,
+        [hashtable]$PreparedReviewers = @{},
         [hashtable]$OperationResult = $null
     )
     if ($null -ne $OperationResult) {
@@ -806,6 +820,27 @@ function Invoke-SkillManagerOperation {
         $unsupported = @($operationPackageIds | Where-Object { -not (Test-SkillPackageSupportsTarget -Package $catalog.PackageById[$_] -Target $Target) })
         if ($unsupported.Count -gt 0) { throw "The selected target '$Target' does not support: $($unsupported -join ', ')" }
     }
+
+    if ($operationPackageIds -contains 'ai.peer-review') {
+        if (-not $Target) { throw '外部AIレビューには -Target が必要です。' }
+        if ($Action -ne 'Uninstall') {
+            $reviewComponent = Get-SkillPackageComponentIds -Package $catalog.PackageById['ai.peer-review'] -Target $Target |
+                ForEach-Object { $catalog.ComponentById[$_] } | Where-Object { $_.ContainsKey('ReviewSource') }
+            $savedReviewer = Get-AiPeerReviewSetting -Source $Target -SkillDirectory (Join-Path $destinationRoot $reviewComponent.Destination)
+            if (-not $Reviewer) { $Reviewer = $savedReviewer }
+            if ($Reviewer -and (Get-AiPeerReviewChoices -Source $Target) -notcontains $Reviewer) {
+                throw '依頼元と異なる AI を -Reviewer に指定してください。'
+            }
+            if (-not $Reviewer -and -not $WhatIfPreference) {
+                throw '外部AIレビューの依頼先を -Reviewer で指定してください。'
+            }
+            if ($Action -eq 'Install' -and $savedReviewer -and $savedReviewer -ne $Reviewer) {
+                throw '外部AIレビューの依頼先を変更するには ReInstall を選んでください。'
+            }
+        }
+        elseif ($Reviewer) { throw '-Reviewer is only supported during Install or Reinstall.' }
+    }
+    elseif ($Reviewer) { throw '-Reviewer requires the ai.peer-review package.' }
 
     if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
         Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -SkipBootstrap:$SkipBootstrap
@@ -861,6 +896,12 @@ function Invoke-SkillManagerOperation {
         }
 
         $Force = $true
+    }
+
+    $reviewCli = $null
+    if ($Reviewer -and -not $SkipBootstrap -and -not $PreparedReviewers.ContainsKey($Reviewer) -and
+        $PSCmdlet.ShouldProcess("$Reviewer CLI", 'Prepare external AI review')) {
+        $reviewCli = Initialize-AiPeerReviewCli -Reviewer $Reviewer
     }
 
     # The official CodeGraph installer and prerequisite bootstrap can change external user state.
@@ -958,7 +999,7 @@ function Invoke-SkillManagerOperation {
                     }
                 }
                 else {
-                    Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot
+                    Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot -Reviewer $Reviewer
                     if ($browserReaderSharedIds -contains $component.Id) {
                         $browserReaderInstalled = $true
                     }
@@ -1018,6 +1059,10 @@ function Invoke-SkillManagerOperation {
     if (($backupContext.Count -gt 0) -and (-not $NoBackup)) {
         Write-Host "Backup created: $backupRoot"
     }
+    if ($reviewCli) {
+        Request-AiPeerReviewAuthentication -Reviewer $Reviewer -Executable $reviewCli -NonInteractive:$NonInteractive
+        $PreparedReviewers[$Reviewer] = $true
+    }
 }
 
 function Get-SkillPackageRows {
@@ -1030,9 +1075,14 @@ function Get-SkillPackageRows {
     )
     $packages = @($Catalog.Packages | Where-Object { Test-SkillPackageSupportsTarget -Package $_ -Target $Target })
     $statesById = @{}
+    $reviewer = $null
     foreach ($package in $packages) {
         $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $Target
         $statesById[[string]$package.Id] = $state.State
+        if ($package.Id -eq 'ai.peer-review') {
+            $reviewer = $state.Components | Where-Object { $_.Component.ContainsKey('ReviewSource') } |
+                ForEach-Object { if ($_.Result.PSObject.Properties['Reviewer']) { $_.Result.Reviewer } } | Select-Object -First 1
+        }
     }
 
     foreach ($package in $packages) {
@@ -1048,12 +1098,14 @@ function Get-SkillPackageRows {
         else {
             Get-SkillPackageBaselineMark -State $statesById[$packageId]
         }
+        $rowReviewer = if ($packageId -eq 'ai.peer-review') { $reviewer }
         [pscustomobject]@{
             Package = $package
             State = $statesById[$packageId]
             DisplayState = $displayState
             Mark = $mark
             ParentPackageId = $parentId
+            Reviewer = $rowReviewer
             Depth = if ([string]::IsNullOrWhiteSpace($parentId)) { 0 } else { 1 }
         }
     }
@@ -1108,6 +1160,7 @@ function Invoke-SkillSelectionChanges {
         [Parameter(Mandatory)]$TargetChanges,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][string]$DestinationRoot,
+        [hashtable]$Reviewers = @{},
         [switch]$Force,
         [switch]$PromptForForce,
         [switch]$NoBackup,
@@ -1115,10 +1168,12 @@ function Invoke-SkillSelectionChanges {
     )
 
     # 移行時（例: Codex 削除 + Cursor 導入）に共有コンポーネントとトークンを途中消失させないため、全ターゲット横断でフェーズ順に実行する
+    $preparedReviewers = @{}
     foreach ($item in @($TargetChanges.Items)) {
         if ($item.Changes.InstallIds.Count -gt 0) {
             $opResult = @{}
-            Invoke-SkillManagerOperation -Action Install -PackageIds $item.Changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
+            $reviewer = if ($item.Changes.InstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
+            Invoke-SkillManagerOperation -Action Install -PackageIds $item.Changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
             if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
                 Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
                 return
@@ -1128,7 +1183,8 @@ function Invoke-SkillSelectionChanges {
     foreach ($item in @($TargetChanges.Items)) {
         if ($item.Changes.ReinstallIds.Count -gt 0) {
             $opResult = @{}
-            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $item.Changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
+            $reviewer = if ($item.Changes.ReinstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
+            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $item.Changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
             if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
                 Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
                 return
@@ -1150,6 +1206,22 @@ function Step-SkillCursorIndex {
     )
     if ($Count -le 0) { return 0 }
     return (($Cursor + $Delta) % $Count + $Count) % $Count
+}
+
+function Read-AiPeerReviewer {
+    param([Parameter(Mandatory)][string]$Source, [AllowNull()][string]$Default)
+
+    $choices = @(Get-AiPeerReviewChoices -Source $Source)
+    $defaultHint = if ($Default) { " / Enter: $Default" } else { '' }
+    while ($true) {
+        $reply = ([string](Read-Host "[$Source] 外部AIレビューの依頼先 [1: $($choices[0]) / 2: $($choices[1])$defaultHint / Q: 中止]")).Trim()
+        switch ($reply) {
+            '1' { return $choices[0] }
+            '2' { return $choices[1] }
+            'q' { return }
+            '' { if ($Default) { return $Default } }
+        }
+    }
 }
 
 function Invoke-SkillManagerInteractive {
@@ -1222,10 +1294,23 @@ function Invoke-SkillManagerInteractive {
                         Write-Host ('  Packages: ' + ($itemOperationIds -join ', '))
                         Write-Host ('  Dependencies: ' + ((Get-SelectedComponentIds -PackageIds $itemOperationIds -Catalog $catalog -Target $itemTarget | ForEach-Object { $catalog.ComponentById[$_].DisplayName }) -join ', '))
                     }
+                    $reviewers = @{}
+                    $reviewSelectionCanceled = $false
+                    foreach ($item in @($allChanges.Items)) {
+                        if (($item.Changes.InstallIds + $item.Changes.ReinstallIds) -notcontains 'ai.peer-review') { continue }
+                        $reviewRow = $selectionStates[[string]$item.Target].Rows | Where-Object { $_.Package.Id -eq 'ai.peer-review' }
+                        $reviewer = Read-AiPeerReviewer -Source $item.Target -Default $reviewRow.Reviewer
+                        if (-not $reviewer) {
+                            $reviewSelectionCanceled = $true
+                            break
+                        }
+                        $reviewers[$item.Target] = $reviewer
+                        Write-Host "  [$($item.Target)] 外部AIレビューの依頼先: $reviewer"
+                    }
                     $targetList = (@($allChanges.Items | ForEach-Object { [string]$_.Target }) -join ', ')
-                    $confirmation = Read-Host "Execute for ${targetList}? [y/N]"
+                    $confirmation = if (-not $reviewSelectionCanceled) { Read-Host "Execute for ${targetList}? [y/N]" }
                     if ($confirmation -match '^(y|yes)$') {
-                        Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+                        Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Reviewers $reviewers -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
                         foreach ($loadedTarget in @($selectionStates.Keys)) {
                             $selectionStates[$loadedTarget] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $loadedTarget
                         }

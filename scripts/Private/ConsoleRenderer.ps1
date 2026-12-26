@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 function Get-SkillConsoleNativeMode {
     if ([Console]::IsOutputRedirected) {
@@ -126,6 +126,10 @@ function Get-SkillConsoleRowText {
     $description = if ($Row.Package -is [System.Collections.IDictionary] -and $Row.Package.Contains('Description')) { [string]$Row.Package['Description'] }
         elseif ($Row.Package.PSObject.Properties.Name -contains 'Description') { [string]$Row.Package.Description }
         else { '' }
+    if ($packageId -eq 'ai.peer-review') {
+        $reviewer = if ($Row.Reviewer) { $Row.Reviewer } else { '選択...' }
+        $description = "依頼先 [$reviewer]"
+    }
     $displayState = if ($Row.PSObject.Properties.Name -contains 'DisplayState') { [string]$Row.DisplayState } else { [string]$Row.State }
     $nameColumn = Format-SkillConsoleColumn -Text $displayName -Width 34
     $descriptionColumn = Format-SkillConsoleColumn -Text $description -Width 34

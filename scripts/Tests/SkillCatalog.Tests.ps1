@@ -4,11 +4,12 @@
 Describe 'Skill catalog loading' {
     It 'keeps the package index complete and unique' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
-        @($index.Packages).Count | Should Be 13
-        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 13
+        @($index.Packages).Count | Should Be 14
+        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 14
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
         $index.PackageById['codex.modern-web-guidance'].Optional | Should Be $true
         $index.PackageById['mcp.browser-reader'].Optional | Should Be $true
+        $index.PackageById['ai.peer-review'].Optional | Should Be $true
     }
 
     It 'loads the catalog in Windows PowerShell when it contains Japanese descriptions' {
@@ -19,7 +20,7 @@ Describe 'Skill catalog loading' {
 
         $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
         $LASTEXITCODE | Should Be 0
-        (@($output) -join "`n") | Should Match '^13$'
+        (@($output) -join "`n") | Should Match '^14$'
     }
 
     It 'supports Antigravity WhatIf in Windows PowerShell' {
@@ -43,9 +44,9 @@ Describe 'Skill catalog loading' {
 
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
-        @($catalog.Packages).Count | Should Be 13
-        @($catalog.Components).Count | Should Be 71
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 71
+        @($catalog.Packages).Count | Should Be 14
+        @($catalog.Components).Count | Should Be 75
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 75
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {
@@ -257,9 +258,13 @@ Describe 'Skill catalog loading' {
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
             $antigravityRows = @(Get-SkillPackageRows -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity)
-            @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph', 'mcp.browser-reader')
+            @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph', 'mcp.browser-reader', 'ai.peer-review')
             foreach ($package in @($antigravityRows | ForEach-Object Package)) {
-                $expectedCount = if ($package.Id -eq 'mcp.browser-reader') { 6 } else { 4 }
+                $expectedCount = switch ($package.Id) {
+                    'ai.peer-review' { 2 }
+                    'mcp.browser-reader' { 6 }
+                    default { 4 }
+                }
                 @(Get-SkillPackageComponentIds -Package $package -Target Antigravity).Count | Should Be $expectedCount
             }
             $antigravityRows[0].Package.Description | Should Be 'セマンティックなコード調査・編集'

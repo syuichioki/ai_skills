@@ -56,7 +56,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 
 管理状態は、AGENTSの管理ブロックをマーカーと正規化ハッシュで、Skill本体とCursorの`.mdc`をファイル構成とSHA-256で、MCP JSON/TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に`-Force`を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ`-NoBackup`を指定します。
 
-利用者向けの個別項目は、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、任意導入のWPF視覚確認アドオンとCodex向けModern Web Guidance、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
+利用者向けの個別項目は、外部AIレビュー、Codexの`delegate-to-cursor`、Codex/CursorのWPF Skill、任意導入のWPF視覚確認アドオンとCodex向けModern Web Guidance、およびMCP統合4種（`mcp.serena` / `mcp.context-mode` / `mcp.context7` / `mcp.codegraph`）です。共有資材は選択したパッケージの依存項目として自動処理されます。
 
 WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にインデント表示されます。アドオンを選択すると対応する`wpf-polish`も導入計画へ自動的に含まれますが、`wpf-polish`だけを選択してもアドオンは導入されません。通常の全体同期では任意項目として除外されます。
 
@@ -73,6 +73,21 @@ Codex向けModern Web Guidanceは、HTML・CSS・ブラウザー API の設計�
 ```powershell
 .\scripts\Manage-Skills.ps1 -Action Install -SkillId codex.modern-web-guidance
 ```
+
+### 外部AIレビュー
+
+`Manage-Skills.ps1` で依頼元のアプリに切り替え、`外部AIレビュー` を選択します。Install／ReInstall の確認時に、残り2つの AI から依頼先を1つ選びます。設定はアプリごとに保存され、一覧には現在の依頼先が表示されます。
+
+```powershell
+& 'C:\pg\ai_skills\scripts\Manage-Skills.ps1' `
+  -Action Install -SkillId ai.peer-review -Target Codex -Reviewer Cursor
+```
+
+レビューするときは Codex で `$ai-peer-review`、Cursor または Antigravity で `/ai-peer-review` を明示的に呼び出します。依頼元は現在のチャットから変更の目的・経緯・制約を要約し、Git 作業ツリーの未コミット差分と一緒に選択済みの AI に渡します。必要に応じてレビュー対象ファイルや比較元コミットを依頼文に含めます。依頼元が指摘を修正した場合は、修正内容と理由を要約に追記して、同じ AI に1回だけ再レビューを依頼します。
+
+Install／ReInstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`、または `agy`）がなければ、公式インストーラーで自動導入します。初回認証が必要な場合は認証画面を開き、インストールログにも案内を表示します。`-NonInteractive` ではログに認証コマンドを表示し、`-SkipBootstrap` では CLI の自動導入と認証確認を省略します。
+
+レビューの実行には PowerShell 7 と Git が必要です。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って1回だけ再試行します。
 
 ## MCP 開発ツール（素の Windows 向け）
 

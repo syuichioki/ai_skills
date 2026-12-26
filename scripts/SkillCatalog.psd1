@@ -116,6 +116,15 @@
             Optional = $true
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.browser-reader.server', 'component.browser-reader.extension', 'component.codex.browser-reader-skill', 'component.cursor.browser-reader-skill', 'component.codex.browser-reader-guidance', 'component.cursor.browser-reader-guidance', 'component.cursor.browser-reader-rule', 'component.cursor.browser-reader-mcp', 'component.codex.browser-reader-mcp', 'component.antigravity.common-guidance', 'component.antigravity.browser-reader-skill', 'component.antigravity.browser-reader-guidance', 'component.antigravity.browser-reader-mcp')
         }
+        @{
+            Id = 'ai.peer-review'
+            File = 'Catalog/Packages/ai.peer-review.psd1'
+            DisplayName = '外部AIレビュー'
+            Description = '選んだAIに作業中の差分をレビュー依頼'
+            Tool = 'AI'
+            Optional = $true
+            Components = @('component.ai-review.runner', 'component.codex.ai-review', 'component.cursor.ai-review', 'component.antigravity.ai-review')
+        }
     )
 
     SharedComponentFiles = @(
@@ -126,6 +135,10 @@
         @{
             File = 'Catalog/Shared/Wpf.psd1'
             Components = @('component.codex.wpf-guidance', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
+        }
+        @{
+            File = 'Catalog/Shared/AiPeerReview.psd1'
+            Components = @('component.ai-review.runner')
         }
     )
 }
