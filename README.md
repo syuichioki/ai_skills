@@ -13,7 +13,7 @@ Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委
 配置先の例:
 
 - `%USERPROFILE%\.codex\skills\delegate-to-cursor` / `wpf-*` / `serena` / `context-mode` / `context7` / `codegraph`
-- `%USERPROFILE%\.codex\tools\cursor-delegate`
+- `%USERPROFILE%\.ai-skills\ai-runner`
 - `%USERPROFILE%\.codex\AGENTS.md` 内の委譲・WPF・MCP ルーティングブロック
 - `config/AGENTS.common.md` を元にした共通AGENTSルーティングブロック（Codex/Cursor双方）
 - `%USERPROFILE%\.codex\config.toml` 内の管理対象 `mcp_servers.*`（キー単位マージ）
@@ -87,7 +87,7 @@ Codex向けModern Web Guidanceは、HTML・CSS・ブラウザー API の設計�
 
 Install／ReInstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`、または `agy`）がなければ、公式インストーラーで自動導入します。初回認証が必要な場合は認証画面を開き、インストールログにも案内を表示します。`-NonInteractive` ではログに認証コマンドを表示し、`-SkipBootstrap` では CLI の自動導入と認証確認を省略します。
 
-レビューの実行には PowerShell 7 と Git が必要です。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って1回だけ再試行します。
+レビューの実行には PowerShell 7、Git、.NET 10 SDK、.NET 10 Windows Desktop Runtime が必要です。実行時は共通の `AiRunner.Cli.exe` と常時最前面の WPF 進捗ビューア（`AiRunner.Progress.exe`）が起動し、Antigravity / Codex / Cursor いずれの実行状況もリアルタイムに表示されます。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って1回だけ再試行します。
 
 ## MCP 開発ツール（素の Windows 向け）
 
@@ -203,8 +203,8 @@ CLIはCodex Appの統合端末へ簡潔な進捗をstdoutで出力し、同時�
 ## 開発と検証
 
 ```powershell
-dotnet build .\tools\CursorDelegate\CursorDelegate.sln
-dotnet test .\tools\CursorDelegate\CursorDelegate.sln --no-build
+dotnet build .\tools\AiRunner\AiRunner.sln
+dotnet test .\tools\AiRunner\AiRunner.sln --no-build
 Invoke-Pester .\.codex\skills\delegate-to-cursor\tests
 ```
 

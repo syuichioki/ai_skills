@@ -261,7 +261,7 @@ Describe 'Skill catalog loading' {
             @($antigravityRows | ForEach-Object { $_.Package.Id }) | Should Be @('mcp.serena', 'mcp.context-mode', 'mcp.context7', 'mcp.codegraph', 'mcp.browser-reader', 'ai.peer-review')
             foreach ($package in @($antigravityRows | ForEach-Object Package)) {
                 $expectedCount = switch ($package.Id) {
-                    'ai.peer-review' { 2 }
+                    'ai.peer-review' { 3 }
                     'mcp.browser-reader' { 6 }
                     default { 4 }
                 }

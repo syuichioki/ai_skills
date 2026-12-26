@@ -4,11 +4,11 @@
         DisplayName = '外部AIレビュー'
         Tool = 'AI'
         Optional = $true
-        Components = @('component.ai-review.runner', 'component.codex.ai-review', 'component.cursor.ai-review', 'component.antigravity.ai-review')
+        Components = @('component.ai-runner.tools', 'component.ai-review.runner', 'component.codex.ai-review', 'component.cursor.ai-review', 'component.antigravity.ai-review')
         TargetComponents = @{
-            Codex = @('component.ai-review.runner', 'component.codex.ai-review')
-            Cursor = @('component.ai-review.runner', 'component.cursor.ai-review')
-            Antigravity = @('component.ai-review.runner', 'component.antigravity.ai-review')
+            Codex = @('component.ai-runner.tools', 'component.ai-review.runner', 'component.codex.ai-review')
+            Cursor = @('component.ai-runner.tools', 'component.ai-review.runner', 'component.cursor.ai-review')
+            Antigravity = @('component.ai-runner.tools', 'component.ai-review.runner', 'component.antigravity.ai-review')
         }
     }
     Components = @(

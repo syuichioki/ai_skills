@@ -62,6 +62,13 @@ Describe 'External AI review CLI setup' {
         Assert-MockCalled Start-Process -Exactly 3 -Scope It
     }
     It 'prepares the reviewer on install and defers login until its setting has been written' {
+        Mock Publish-AiRunnerTools {
+            New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+            [IO.File]::WriteAllText((Join-Path $Destination 'AiRunner.Cli.exe'), 'fake-cli')
+            [IO.File]::WriteAllText((Join-Path $Destination 'AiRunner.Progress.exe'), 'fake-viewer')
+            $entries = @(Get-ChildItem -LiteralPath $Destination -File | ForEach-Object { [pscustomobject]@{ Path = $_.Name; Sha256 = Get-FileSha256 $_.FullName } })
+            [pscustomobject]@{ Version = 1; ComponentId = $Component.Id; Files = $entries } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Destination '.ai-skills-manifest.json') -Encoding utf8
+        }
         $install = @{
             PackageIds = @('ai.peer-review'); RepositoryRoot = $repositoryRoot
             DestinationRoot = (Join-Path $TestDrive 'bootstrap-profile'); Target = 'Codex'; Reviewer = 'Cursor'; NoBackup = $true
@@ -83,6 +90,13 @@ Describe 'External AI review CLI setup' {
     }
 
     It 'prepares a shared reviewer once per multi-target install' {
+        Mock Publish-AiRunnerTools {
+            New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+            [IO.File]::WriteAllText((Join-Path $Destination 'AiRunner.Cli.exe'), 'fake-cli')
+            [IO.File]::WriteAllText((Join-Path $Destination 'AiRunner.Progress.exe'), 'fake-viewer')
+            $entries = @(Get-ChildItem -LiteralPath $Destination -File | ForEach-Object { [pscustomobject]@{ Path = $_.Name; Sha256 = Get-FileSha256 $_.FullName } })
+            [pscustomobject]@{ Version = 1; ComponentId = $Component.Id; Files = $entries } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Destination '.ai-skills-manifest.json') -Encoding utf8
+        }
         Mock Initialize-AiPeerReviewCli { 'C:\Program Files\Cursor\agent.ps1' }
         Mock Request-AiPeerReviewAuthentication {}
         $targetChanges = [pscustomobject]@{

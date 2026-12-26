@@ -3,13 +3,13 @@
   "toolPermission": "request-review",
   "permissions": {
     "allow": [
-      "read_file(*)"
+      "read_file(*)",
+      "mcp(*)"
     ],
     "deny": [
       "write_file(*)",
       "command(*)",
       "unsandboxed(*)",
-      "mcp(*)",
       "read_url(*)",
       "execute_url(*)",
       "download_url(*)"

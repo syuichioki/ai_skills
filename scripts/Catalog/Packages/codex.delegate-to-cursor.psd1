@@ -3,7 +3,7 @@
         Id = 'codex.delegate-to-cursor'
         DisplayName = 'Codex: delegate-to-cursor'
         Tool = 'Codex'
-        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.cursor.delegate-tools')
+        Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.ai-runner.tools')
     }
     Components = @(
         @{
@@ -30,18 +30,6 @@
             Destination = '.cursor/AGENTS.md'
             StartMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_START -->'
             EndMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->'
-        }
-        @{
-            Id = 'component.cursor.delegate-tools'
-            DisplayName = 'Cursor delegation CLI and WPF viewer'
-            Kind = 'PublishedDirectory'
-            Destination = '.codex/tools/cursor-delegate'
-            ManifestName = '.ai-skills-manifest.json'
-            RequiredFiles = @('CursorDelegate.Cli.exe', 'CursorDelegate.Progress.exe')
-            Projects = @(
-                'tools/CursorDelegate/src/CursorDelegate.Cli/CursorDelegate.Cli.csproj'
-                'tools/CursorDelegate/src/CursorDelegate.Progress/CursorDelegate.Progress.csproj'
-            )
         }
     )
 }

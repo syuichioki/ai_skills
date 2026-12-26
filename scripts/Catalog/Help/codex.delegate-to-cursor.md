@@ -6,7 +6,7 @@ Codex が調査・設計・レビューを担当したうえで、境界の明�
 
 ## 詳細
 
-導入後、Codex 側に `delegate-to-cursor` skill が配置され、Implementation Brief の作成・委譲・結果確認の手順が使えるようになります。あわせて Codex / Cursor 双方の AGENTS 案内、および公開済みの委譲 CLI / 進捗ビューア（`CursorDelegate.Cli.exe` / `CursorDelegate.Progress.exe`）が利用者プロファイルへ配置されます。
+導入後、Codex 側に `delegate-to-cursor` skill が配置され、Implementation Brief の作成・委譲・結果確認の手順が使えるようになります。あわせて Codex / Cursor 双方の AGENTS 案内、および公開済みの共通 AI 実行 CLI / 進捗ビューア（`AiRunner.Cli.exe` / `AiRunner.Progress.exe`）が利用者プロファイルへ配置されます。
 
 主な流れは次のとおりです。
 

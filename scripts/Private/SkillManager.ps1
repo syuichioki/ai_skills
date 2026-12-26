@@ -596,18 +596,18 @@ function Remove-EmptySkillDirectories {
     }
 }
 
-function Publish-DelegateTools {
+function Publish-AiRunnerTools {
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][hashtable]$Component)
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK 10 is required to publish CursorDelegate.' }
-    if (-not ((& dotnet --list-sdks) -match '^10\.')) { throw 'dotnet SDK 10 is required to publish CursorDelegate.' }
-    if (-not ((& dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')) { throw '.NET 10 Windows Desktop Runtime is required to run CursorDelegate.Progress.' }
-    $staging = Join-Path ([IO.Path]::GetTempPath()) ('cursor-delegate-publish-' + [guid]::NewGuid().ToString('N'))
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK 10 is required to publish AiRunner.' }
+    if (-not ((& dotnet --list-sdks) -match '^10\.')) { throw 'dotnet SDK 10 is required to publish AiRunner.' }
+    if (-not ((& dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')) { throw '.NET 10 Windows Desktop Runtime is required to run AiRunner.Progress.' }
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ('ai-runner-publish-' + [guid]::NewGuid().ToString('N'))
     try {
         New-Item -ItemType Directory -Force -Path $staging | Out-Null
         foreach ($project in @($Component.Projects)) {
             $projectPath = Join-Path $RepositoryRoot $project
             & dotnet publish $projectPath -c Release -r win-x64 --self-contained false -o $staging --nologo
-            if ($LASTEXITCODE -ne 0) { throw "CursorDelegate publish failed with exit code $LASTEXITCODE." }
+            if ($LASTEXITCODE -ne 0) { throw "AiRunner publish failed with exit code $LASTEXITCODE." }
         }
         $manifestEntries = foreach ($file in @(Get-ChildItem -LiteralPath $staging -File -Recurse -Force)) {
             [pscustomobject]@{ Path = (Get-PortableRelativePath -Root $staging -Path $file.FullName).Replace('\', '/'); Sha256 = Get-FileSha256 $file.FullName }
@@ -643,12 +643,15 @@ function Remove-GuidanceComponent {
 
 function Test-ComponentIsShared {
     param([Parameter(Mandatory)][string]$ComponentId, [Parameter(Mandatory)][string[]]$SelectedPackageIds, [Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target)
+    $checkTargets = if ([string]::IsNullOrWhiteSpace($Target)) { @('') } else { @('Codex', 'Cursor', 'Antigravity') }
     foreach ($package in @($Catalog.Packages | Where-Object { $SelectedPackageIds -notcontains $_.Id })) {
         $package = Ensure-SkillCatalogPackageLoaded -Catalog $Catalog -RepositoryRoot $RepositoryRoot -PackageId $package.Id
-        if (-not (Test-SkillPackageSupportsTarget -Package $package -Target $Target)) { continue }
-        if ((Get-SkillPackageComponentIds -Package $package -Target $Target) -notcontains $ComponentId) { continue }
-        $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $Target
-        if ($state.State -ne 'NotInstalled') { return $true }
+        foreach ($checkTarget in $checkTargets) {
+            if (-not (Test-SkillPackageSupportsTarget -Package $package -Target $checkTarget)) { continue }
+            if ((Get-SkillPackageComponentIds -Package $package -Target $checkTarget) -notcontains $ComponentId) { continue }
+            $state = Get-SkillPackageState -Package $package -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $checkTarget
+            if ($state.State -ne 'NotInstalled') { return $true }
+        }
     }
 
     # -Target 指定での Uninstall 時は、同一パッケージの他ターゲットに導入済みコンポーネントが残っていれば共有コンポーネントを保持する
@@ -779,7 +782,7 @@ function Install-SkillComponentContent {
     }
 
     if ($Component.Kind -eq 'PublishedDirectory') {
-        Publish-DelegateTools -RepositoryRoot $RepositoryRoot -Destination $Result.Path -Component $Component
+        Publish-AiRunnerTools -RepositoryRoot $RepositoryRoot -Destination $Result.Path -Component $Component
         return
     }
     throw "Unsupported catalog component kind: $($Component.Kind)"

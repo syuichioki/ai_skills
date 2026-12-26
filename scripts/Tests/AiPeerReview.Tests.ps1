@@ -1,8 +1,24 @@
 ﻿$repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repositoryRoot 'scripts/Private/SkillManager.ps1')
 
+function Write-FakeAiRunnerFiles {
+    param([string]$Destination, [string]$ComponentId = 'component.ai-runner.tools')
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $cliPath = Join-Path $Destination 'AiRunner.Cli.exe'
+    $viewerPath = Join-Path $Destination 'AiRunner.Progress.exe'
+    [IO.File]::WriteAllText($cliPath, 'fake-cli')
+    [IO.File]::WriteAllText($viewerPath, 'fake-viewer')
+    $entries = foreach ($file in @($cliPath, $viewerPath)) {
+        [pscustomobject]@{ Path = [IO.Path]::GetFileName($file); Sha256 = Get-FileSha256 $file }
+    }
+    [pscustomobject]@{ Version = 1; ComponentId = $ComponentId; Files = @($entries) } |
+        ConvertTo-Json -Depth 5 |
+        Set-Content -LiteralPath (Join-Path $Destination '.ai-skills-manifest.json') -Encoding utf8
+}
+
 Describe 'External AI review installation' {
     It 'keeps one row and an independent reviewer through all six target and reviewer pairs' {
+        Mock Publish-AiRunnerTools { Write-FakeAiRunnerFiles -Destination $Destination -ComponentId $Component.Id }
         $profile = Join-Path $TestDrive 'review-profile'
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
         $install = @{
@@ -27,12 +43,15 @@ Describe 'External AI review installation' {
         Test-Path -LiteralPath (Join-Path $profile '.codex/skills/ai-peer-review/reviewer.txt') | Should Be $false
         Test-Path -LiteralPath (Join-Path $profile '.cursor/skills/ai-peer-review/reviewer.txt') | Should Be $true
         Test-Path -LiteralPath (Join-Path $profile '.codex/tools/ai-peer-review/Invoke-AiPeerReview.ps1') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $true
         Invoke-SkillManagerOperation @install -Target Cursor -Action Uninstall
         Invoke-SkillManagerOperation @install -Target Antigravity -Action Uninstall
         Test-Path -LiteralPath (Join-Path $profile '.codex/tools/ai-peer-review/Invoke-AiPeerReview.ps1') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $false
     }
 
     It 'does not write files for WhatIf or self-review selection' {
+        Mock Publish-AiRunnerTools { Write-FakeAiRunnerFiles -Destination $Destination -ComponentId $Component.Id }
         $profile = Join-Path $TestDrive 'preview-profile'
         $install = @{
             PackageIds = @('ai.peer-review'); RepositoryRoot = $repositoryRoot; DestinationRoot = $profile
@@ -44,6 +63,34 @@ Describe 'External AI review installation' {
         catch { $message = $_.Exception.Message }
         $message | Should Match '依頼元と異なる AI'
         Test-Path -LiteralPath (Join-Path $profile '.codex/skills/ai-peer-review/reviewer.txt') | Should Be $false
+    }
+
+    It 'keeps uninstalled targets NotInstalled when the shared ai-peer-review runner is Changed' {
+        Mock Publish-AiRunnerTools { Write-FakeAiRunnerFiles -Destination $Destination -ComponentId $Component.Id }
+        $profile = Join-Path $TestDrive 'shared-runner-profile'
+        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
+        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Reviewer Antigravity -Action Install -SkipBootstrap -NoBackup
+        $deployedRunner = Join-Path $profile '.codex/tools/ai-peer-review/Invoke-AiPeerReview.ps1'
+        [IO.File]::AppendAllText($deployedRunner, "`n# modified`n")
+        $package = $catalog.PackageById['ai.peer-review']
+        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex).State | Should Be 'Changed'
+        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Cursor).State | Should Be 'NotInstalled'
+        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Antigravity).State | Should Be 'NotInstalled'
+    }
+
+    It 'preserves shared AiRunner tools when uninstalling ai.peer-review on Cursor while codex.delegate-to-cursor is installed' {
+        Mock Publish-AiRunnerTools { Write-FakeAiRunnerFiles -Destination $Destination -ComponentId $Component.Id }
+        $profile = Join-Path $TestDrive 'cross-target-profile'
+        Invoke-SkillManagerOperation -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Action Install -SkipBootstrap -NoBackup
+        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Cursor -Reviewer Codex -Action Install -SkipBootstrap -NoBackup
+        Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $true
+
+        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Cursor -Action Uninstall -SkipBootstrap -NoBackup
+        Test-Path -LiteralPath (Join-Path $profile '.cursor/skills/ai-peer-review/reviewer.txt') | Should Be $false
+        Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $true
+
+        Invoke-SkillManagerOperation -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Action Uninstall -SkipBootstrap -NoBackup
+        Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $false
     }
 }
 
@@ -113,24 +160,36 @@ if ($env:AI_PEER_REVIEW_CHECK_SCOPE -eq 'full') {
 }
 if ($env:AI_PEER_REVIEW_CHECK_SCOPE -eq 'tracked' -and $diff.Contains('new-content')) { throw 'Path restriction did not apply' }
 $finding = @{ summary = $name; findings = @(@{ path = 'tracked.txt'; line = 1; title = 'Example'; detail = 'Example finding' }) }
+$findingJson = $finding | ConvertTo-Json -Depth 5 -Compress
 switch ($name) {
     'codex' {
         if ($args -notcontains 'read-only') { throw 'Missing Codex read-only sandbox' }
+        if ($args -contains 'mcp_servers={}') { throw 'Codex must keep MCP servers enabled during read-only review' }
+        if ($args -notcontains '--json') { throw 'Missing Codex --json stream flag' }
         if ($args[-1] -ne '-') { throw 'Codex must read prompt from stdin via -' }
         $outputIndex = [Array]::IndexOf($args, '--output-last-message')
         if ($outputIndex -lt 0) { throw 'Missing Codex --output-last-message' }
-        [IO.File]::WriteAllText($args[$outputIndex + 1], ($finding | ConvertTo-Json -Depth 5 -Compress))
+        @{ type = 'thread.started'; thread_id = 'test-thread' } | ConvertTo-Json -Compress
+        @{ type = 'turn.started' } | ConvertTo-Json -Compress
+        @{ type = 'item.completed'; item = @{ type = 'agent_message'; text = $findingJson } } | ConvertTo-Json -Depth 5 -Compress
+        @{ type = 'turn.completed'; usage = @{ input_tokens = 10; output_tokens = 5 } } | ConvertTo-Json -Depth 5 -Compress
+        [IO.File]::WriteAllText($args[$outputIndex + 1], $findingJson)
     }
     'cursor-agent' {
         if ($args -notcontains 'ask') { throw 'Missing Cursor Ask mode' }
+        if ($args -notcontains '--approve-mcps') { throw 'Missing Cursor --approve-mcps flag' }
+        if ($args -notcontains 'stream-json') { throw 'Missing Cursor stream-json output format' }
         $wsIndex = [Array]::IndexOf($args, '--workspace')
         if ($wsIndex -lt 0 -or -not [string]::Equals([IO.Path]::GetFullPath($args[$wsIndex + 1]), $expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Cursor --workspace must point to the repository root'
         }
-        @{ type = 'result'; subtype = 'success'; is_error = $false; result = ($finding | ConvertTo-Json -Depth 5 -Compress) } | ConvertTo-Json -Compress
+        @{ type = 'system'; subtype = 'init'; model = 'test-cursor' } | ConvertTo-Json -Compress
+        @{ type = 'assistant'; message = @{ content = @(@{ text = $findingJson }) } } | ConvertTo-Json -Depth 6 -Compress
+        @{ type = 'result'; subtype = 'success'; is_error = $false; result = $findingJson } | ConvertTo-Json -Compress
     }
     'agy' {
         if ($args -contains '--agent') { throw 'Antigravity should not use custom --agent anymore' }
+        if ($args -contains '--disable-slash-commands') { throw 'Antigravity must keep slash commands and skills enabled' }
         $timeoutIndex = [Array]::IndexOf($args, '--print-timeout')
         if ($timeoutIndex -lt 0 -or $args[$timeoutIndex + 1] -ne '0s') { throw 'Antigravity must pass --print-timeout 0s' }
         $effortIndex = [Array]::IndexOf($args, '--effort')
@@ -147,9 +206,11 @@ switch ($name) {
         if ($settingsIndex -lt 0 -or $args -notcontains '--input-format') { throw 'Missing Antigravity session options' }
         $settings = Get-Content -LiteralPath $args[($settingsIndex + 1)] -Raw | ConvertFrom-Json
         if ($settings.permissions.allow -notcontains 'read_file(*)' -or
+            $settings.permissions.allow -notcontains 'mcp(*)' -or
+            $settings.permissions.deny -contains 'mcp(*)' -or
             $settings.permissions.deny -notcontains 'write_file(*)' -or
             $settings.permissions.deny -notcontains 'command(*)') {
-            throw 'Missing Antigravity read-only permission limits'
+            throw 'Missing Antigravity read-only permission limits or MCP allow rule'
         }
         @{ event = 'init'; init = @{ tools = @('read_file', 'run_command'); cwd = $cwd } } | ConvertTo-Json -Depth 5 -Compress
         @{ event = 'step_update'; step_update = @{ step_type = 'tool'; tool_name = 'read_file'; state = 'ACTIVE' } } | ConvertTo-Json -Depth 5 -Compress
@@ -159,7 +220,7 @@ switch ($name) {
             $unexpectedTool = if ($env:AI_PEER_REVIEW_UNEXPECTED_TOOL) { $env:AI_PEER_REVIEW_UNEXPECTED_TOOL } else { 'write_file' }
             @{ event = 'step_update'; step_update = @{ step_type = 'tool'; tool_name = $unexpectedTool; state = 'DONE' } } | ConvertTo-Json -Depth 5 -Compress
         }
-        @{ event = 'result'; result = @{ status = 'SUCCESS'; response = ($finding | ConvertTo-Json -Depth 5 -Compress) } } | ConvertTo-Json -Depth 8 -Compress
+        @{ event = 'result'; result = @{ status = 'SUCCESS'; response = $findingJson } } | ConvertTo-Json -Depth 8 -Compress
     }
 }
 '@
@@ -170,6 +231,7 @@ switch ($name) {
         $oldScope = $env:AI_PEER_REVIEW_CHECK_SCOPE
         $oldRoot = $env:AI_PEER_REVIEW_EXPECTED_ROOT
         $oldEffort = $env:AI_PEER_REVIEW_EXPECTED_EFFORT
+        $oldNoViewer = $env:AI_RUNNER_NO_PROGRESS_VIEWER
         $reviewContext = @'
 経緯「入力の順序を保つ」
 制約: 既存の形式を保つ $format
@@ -179,7 +241,8 @@ switch ($name) {
             $env:AI_PEER_REVIEW_CHECK_SCOPE = 'full'
             $env:AI_PEER_REVIEW_EXPECTED_ROOT = $worktree
             $env:AI_PEER_REVIEW_EXPECTED_EFFORT = 'high'
-            $inputs = @{ SkillDirectory = $profile; RepositoryPath = $worktree; TimeoutSeconds = 15 }
+            $env:AI_RUNNER_NO_PROGRESS_VIEWER = '1'
+            $inputs = @{ SkillDirectory = $profile; RepositoryPath = $worktree; TimeoutSeconds = 15; NoProgressViewer = $true }
             foreach ($target in @('Codex', 'Cursor', 'Antigravity')) {
                 foreach ($reviewer in @(Get-AiPeerReviewChoices -Source $target)) {
                     [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), $reviewer)
@@ -216,7 +279,7 @@ switch ($name) {
             [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Antigravity')
             $oldUnexpectedTool = $env:AI_PEER_REVIEW_UNEXPECTED_TOOL
             try {
-                foreach ($toolName in @('write_file', 'edit_file', 'call_mcp_tool')) {
+                foreach ($toolName in @('write_file', 'edit_file', 'run_command')) {
                     $env:AI_PEER_REVIEW_UNEXPECTED_TOOL = $toolName
                     $toolFailure = $null
                     try { & $runner @inputs -Source Codex -ReviewContext $updatedContext }
@@ -232,6 +295,7 @@ switch ($name) {
             $env:AI_PEER_REVIEW_CHECK_SCOPE = $oldScope
             $env:AI_PEER_REVIEW_EXPECTED_ROOT = $oldRoot
             $env:AI_PEER_REVIEW_EXPECTED_EFFORT = $oldEffort
+            $env:AI_RUNNER_NO_PROGRESS_VIEWER = $oldNoViewer
         }
     }
 
@@ -259,7 +323,7 @@ exit 0
         try {
             $env:PATH = $cliPath + [IO.Path]::PathSeparator + $oldPath
             $message = $null
-            try { & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'deadline regression test' -TimeoutSeconds 10 }
+            try { & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'deadline regression test' -TimeoutSeconds 10 -NoProgressViewer }
             catch { $message = $_.Exception.Message }
             $message | Should Match 'タイムアウト'
             $message | Should Match '到達段階:'
@@ -306,13 +370,13 @@ $finding = @{ summary = 'kept-alive'; findings = @() } | ConvertTo-Json -Compres
             $env:PATH = $cliPath + [IO.Path]::PathSeparator + $oldPath
             $env:AI_PEER_REVIEW_MODE = 'stall'
             $stallMessage = $null
-            try { & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'idle timeout test' -TimeoutSeconds 2 }
+            try { & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'idle timeout test' -TimeoutSeconds 2 -NoProgressViewer }
             catch { $stallMessage = $_.Exception.Message }
             $stallMessage | Should Match 'user_input'
             $stallMessage | Should Match 'target\.txt'
 
             $env:AI_PEER_REVIEW_MODE = 'active'
-            $active = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'active heartbeat test' -TimeoutSeconds 2 | ConvertFrom-Json
+            $active = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'active heartbeat test' -TimeoutSeconds 2 -NoProgressViewer | ConvertFrom-Json
             $active.status | Should Be 'reviewed'
             $active.summary | Should Be 'kept-alive'
         }
@@ -346,18 +410,18 @@ $finding = @{ summary = "effort=$seen"; findings = @() } | ConvertTo-Json -Compr
         $oldPath = $env:PATH
         try {
             $env:PATH = $cliPath + [IO.Path]::PathSeparator + $oldPath
-            $xhigh = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'effort test' -Effort xhigh -TimeoutSeconds 10 | ConvertFrom-Json
+            $xhigh = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'effort test' -Effort xhigh -TimeoutSeconds 10 -NoProgressViewer | ConvertFrom-Json
             $xhigh.summary | Should Be 'effort=xhigh'
             $xhigh.effort | Should Be 'xhigh'
 
-            $default = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'effort default test' -Effort default -TimeoutSeconds 10 | ConvertFrom-Json
+            $default = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'effort default test' -Effort default -TimeoutSeconds 10 -NoProgressViewer | ConvertFrom-Json
             $default.summary | Should Be 'effort=none'
             $default.effort | Should Be 'default'
         }
         finally { $env:PATH = $oldPath }
     }
 
-    It 'falls back to default Codex model when a large diff triggers early exit before stdin is read' {
+    It 'falls back to default Codex model when a large diff triggers early stdout JSONL error before stdin is read' {
         $runner = Join-Path $repositoryRoot 'tools/AiPeerReview/Invoke-AiPeerReview.ps1'
         $gitRoot = Join-Path $TestDrive 'git-codex-pipe'
         $profile = Join-Path $TestDrive 'profile-codex-pipe'
@@ -367,14 +431,13 @@ $finding = @{ summary = "effort=$seen"; findings = @() } | ConvertTo-Json -Compr
         [IO.File]::WriteAllText((Join-Path $gitRoot 'large.txt'), "initial`n")
         & git -C $gitRoot add large.txt
         & git -C $gitRoot -c user.name=Test -c user.email=test@example.invalid commit --quiet -m Initial
-        # Windows パイプバッファを確実に超える 200KB 超の差分を用意する
         $largeContent = ('x' * 220000) + "`n"
         [IO.File]::WriteAllText((Join-Path $gitRoot 'large.txt'), $largeContent)
         [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Codex')
         $fixture = @'
 $ErrorActionPreference = 'Stop'
 if ($args -notcontains '--ignore-user-config') {
-    [Console]::Error.WriteLine('Error: model is not supported when using Codex with a ChatGPT account {"subreason":"model_not_in_accessible_catalog"}')
+    [Console]::Out.WriteLine('{"type":"turn.failed","error":{"message":"model is not supported when using Codex with a ChatGPT account {\"subreason\":\"model_not_in_accessible_catalog\"}"}}')
     exit 1
 }
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
@@ -388,23 +451,11 @@ exit 0
         $oldPath = $env:PATH
         try {
             $env:PATH = $cliPath + [IO.Path]::PathSeparator + $oldPath
-            $result = & $runner -Source Cursor -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'large diff pipe fallback test' -TimeoutSeconds 30 | ConvertFrom-Json
+            $result = & $runner -Source Cursor -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'large diff pipe fallback test' -TimeoutSeconds 30 -NoProgressViewer | ConvertFrom-Json
             $result.status | Should Be 'reviewed'
             $result.usedCodexDefault | Should Be $true
             $result.summary | Should Be 'fallback-ok'
         }
         finally { $env:PATH = $oldPath }
-    }
-
-    It 'keeps uninstalled targets NotInstalled when the shared ai-peer-review runner is Changed' {
-        $profile = Join-Path $TestDrive 'shared-runner-profile'
-        $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
-        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Reviewer Antigravity -Action Install -SkipBootstrap -NoBackup
-        $deployedRunner = Join-Path $profile '.codex/tools/ai-peer-review/Invoke-AiPeerReview.ps1'
-        [IO.File]::AppendAllText($deployedRunner, "`n# modified`n")
-        $package = $catalog.PackageById['ai.peer-review']
-        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex).State | Should Be 'Changed'
-        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Cursor).State | Should Be 'NotInstalled'
-        (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Antigravity).State | Should Be 'NotInstalled'
     }
 }

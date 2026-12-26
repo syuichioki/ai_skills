@@ -1,4 +1,4 @@
-﻿[CmdletBinding(DefaultParameterSetName = 'Delegate')]
+[CmdletBinding(DefaultParameterSetName = 'Delegate')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Delegate')]
     [ValidateNotNullOrEmpty()]
@@ -70,9 +70,9 @@ try {
     # Skill配下ではなく公開済みツールを起動し、PowerShellは既存の呼出し互換だけを担当します。
     $skillRoot = Split-Path -Parent $PSScriptRoot
     $codexRoot = Split-Path -Parent (Split-Path -Parent $skillRoot)
-    $delegateCli = Join-Path $codexRoot 'tools\cursor-delegate\CursorDelegate.Cli.exe'
+    $delegateCli = Join-Path (Split-Path -Parent $codexRoot) '.ai-skills\ai-runner\AiRunner.Cli.exe'
     if (-not (Test-Path -LiteralPath $delegateCli -PathType Leaf)) {
-        throw "Cursor delegate CLI was not found: $delegateCli. Run Copy-CodexSkills.ps1 to publish the local tools."
+        throw "AiRunner CLI was not found: $delegateCli. Run Copy-CodexSkills.ps1 or Manage-Skills.ps1 to publish the local tools."
     }
 
     $arguments = [System.Collections.Generic.List[string]]::new()

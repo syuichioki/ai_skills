@@ -10,7 +10,7 @@
             DisplayName = 'Codex: delegate-to-cursor'
             Description = 'Cursor CLIへ実装作業を委譲'
             Tool = 'Codex'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.cursor.delegate-tools')
+            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.ai-runner.tools')
         }
         @{
             Id = 'codex.wpf-app-design'
@@ -123,7 +123,7 @@
             Description = '選んだAIに作業中の差分をレビュー依頼'
             Tool = 'AI'
             Optional = $true
-            Components = @('component.ai-review.runner', 'component.codex.ai-review', 'component.cursor.ai-review', 'component.antigravity.ai-review')
+            Components = @('component.ai-runner.tools', 'component.ai-review.runner', 'component.codex.ai-review', 'component.cursor.ai-review', 'component.antigravity.ai-review')
         }
     )
 
@@ -139,6 +139,10 @@
         @{
             File = 'Catalog/Shared/AiPeerReview.psd1'
             Components = @('component.ai-review.runner')
+        }
+        @{
+            File = 'Catalog/Shared/AiRunner.psd1'
+            Components = @('component.ai-runner.tools')
         }
     )
 }
