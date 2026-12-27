@@ -14,7 +14,7 @@ HTML・CSS・ブラウザー API の設計やレビューで、Google Chrome の
 
 ## 導入
 
-Skill Manager で `Codex: modern-web-guidance` を選択するか、リポジトリのルートで次を実行します。
+Skill Manager で `Skill: modern-web-guidance` を選択するか、リポジトリのルートで次を実行します。
 
 ```powershell
 .\scripts\Manage-Skills.ps1 -Action Install -SkillId codex.modern-web-guidance

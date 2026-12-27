@@ -296,71 +296,274 @@ function Test-BrowserReaderBridgeProcessMatch {
     return $true
 }
 
-function Stop-BrowserReaderBridge {
-    param([Parameter(Mandatory)][string]$DestinationRoot)
+function Read-BrowserReaderStopConfig {
+    param([Parameter(Mandatory)][string]$Path)
 
-    $root = Get-BrowserReaderRootPath -DestinationRoot $DestinationRoot
-    $runtimeDir = Join-Path $root 'runtime'
-    $configPath = Join-Path $runtimeDir 'bridge-config.json'
-    $statePath = Join-Path $runtimeDir 'bridge-state.json'
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try {
+        $cfg = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($null -ne $cfg -and $cfg.PSObject.Properties['port'] -and $cfg.PSObject.Properties['token'] -and
+            ($cfg.port -is [int] -or $cfg.port -is [long]) -and $cfg.port -ge 1 -and $cfg.port -le 65535 -and
+            ([string]$cfg.token) -cmatch '^[0-9a-fA-F]{32,}$') {
+            return [pscustomobject]@{ Port = [int]$cfg.port; Token = [string]$cfg.token }
+        }
+    }
+    catch { }
+    return $null
+}
 
-    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+function Get-BrowserReaderProcessById {
+    param([Parameter(Mandatory)][int]$ProcessId)
+
+    try { return [Diagnostics.Process]::GetProcessById($ProcessId) }
+    catch {
+        if ($_.Exception.GetBaseException() -is [ArgumentException]) { return $null }
+        throw
+    }
+}
+
+function Test-BrowserReaderProcessExited {
+    param([Parameter(Mandatory)][int]$ProcessId)
+
+    $process = Get-BrowserReaderProcessById -ProcessId $ProcessId
+    if ($null -eq $process) { return $true }
+    try { return $process.HasExited }
+    finally { $process.Dispose() }
+}
+
+function Get-BrowserReaderLoopbackPortState {
+    param([Parameter(Mandatory)][int]$Port)
+
+    $client = [Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync([Net.IPAddress]::Loopback, $Port)
+        if ($task.Wait(2500)) { return 'Open' }
+        return 'Unknown'
+    }
+    catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -is [Net.Sockets.SocketException] -and $cause.SocketErrorCode -eq [Net.Sockets.SocketError]::ConnectionRefused) {
+            return 'Closed'
+        }
+        return 'Unknown'
+    }
+    finally { $client.Dispose() }
+}
+
+function Invoke-BrowserReaderAuthenticatedShutdown {
+    param(
+        [Parameter(Mandatory)][int]$Port,
+        [Parameter(Mandatory)][string]$Token,
+        [int]$ExpectedProcessId = 0
+    )
+
+    $processId = 0
+    $process = $null
+    $matched = $false
+    $stopped = $false
+    try {
+        $headers = @{ 'X-Bridge-Token' = $Token }
+        $uri = "http://127.0.0.1:$Port"
+        $health = Invoke-RestMethod -Method Get -Uri "$uri/health" -Headers $headers -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
+        if ($null -eq $health -or -not $health.PSObject.Properties['ok'] -or $health.ok -ne $true -or
+            -not $health.PSObject.Properties['port'] -or $health.port -ne $Port -or
+            -not $health.PSObject.Properties['pid'] -or -not [int]::TryParse([string]$health.pid, [ref]$processId) -or $processId -le 0 -or
+            ($ExpectedProcessId -gt 0 -and $ExpectedProcessId -ne $processId)) {
+            return [pscustomobject]@{ Matched = $false; Stopped = $false; ProcessId = 0 }
+        }
+
+        $matched = $true
         try {
-            $cfg = [IO.File]::ReadAllText($configPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            if ($null -ne $cfg.port -and -not [string]::IsNullOrWhiteSpace([string]$cfg.token)) {
-                $uri = "http://127.0.0.1:$($cfg.port)/shutdown"
-                $headers = @{ 'X-Bridge-Token' = [string]$cfg.token }
-                $null = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -TimeoutSec 2 -ErrorAction Stop
-                Start-Sleep -Milliseconds 150
+            $process = Get-BrowserReaderProcessById -ProcessId $processId
+            if ($null -eq $process -or $process.HasExited) {
+                $stopped = $true
+            }
+            else {
+                # Bind to the current process handle before asking the server to exit.
+                $null = $process.Handle
             }
         }
         catch {
-            # ブリッジ未起動時やタイムアウト時は無視して続行する
+            # Process inspection may be restricted even when HTTP authentication works.
+            if ($null -ne $process) { $process.Dispose(); $process = $null }
         }
-    }
 
-    # bridge-state.json に記録された PID が同一インストール先の node.exe かつ起動時刻整合性がある場合のみ停止する
-    if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-        try {
-            $state = [IO.File]::ReadAllText($statePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            if ($null -ne $state -and $null -ne $state.PSObject.Properties['pid']) {
-                $statePid = 0
-                if ([int]::TryParse([string]$state.pid, [ref]$statePid) -and $statePid -gt 0) {
-                    $stateBaseDir = if ($null -ne $state.PSObject.Properties['baseDir']) { [string]$state.baseDir } else { $null }
-                    $stateStartedAt = if ($null -ne $state.PSObject.Properties['startedAt']) { [string]$state.startedAt } else { $null }
-                    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$statePid" -ErrorAction SilentlyContinue
-                    if ($null -ne $proc) {
-                        $creationDate = $null
-                        if ($null -ne $proc.PSObject.Properties['CreationDate'] -and $proc.CreationDate -is [DateTime]) {
-                            $creationDate = $proc.CreationDate
-                        }
-                        if (Test-BrowserReaderBridgeProcessMatch -ProcessName ([string]$proc.Name) -CommandLine ([string]$proc.CommandLine) -ExpectedRoot $root -StateBaseDir $stateBaseDir -StateStartedAt $stateStartedAt -ProcessCreationDate $creationDate) {
-                            Stop-Process -Id $statePid -Force -ErrorAction SilentlyContinue
-                            Start-Sleep -Milliseconds 100
+        if (-not $stopped) {
+            $response = Invoke-RestMethod -Method Post -Uri "$uri/shutdown" -Headers $headers -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
+            if ($null -ne $response -and $response.PSObject.Properties['ok'] -and $response.ok -eq $true) {
+                if ($null -ne $process) { $stopped = $process.WaitForExit(2500) }
+                else {
+                    # The HTTP acknowledgement alone does not prove process exit.
+                    for ($i = 0; $i -lt 25; $i++) {
+                        Start-Sleep -Milliseconds 100
+                        if (Test-BrowserReaderProcessExited -ProcessId $processId) {
+                            $stopped = $true
+                            break
                         }
                     }
                 }
             }
         }
-        catch {
-            # state 破損時や CIM 利用不可環境ではスキップする
+    }
+    catch {
+        # Authentication, HTTP or process inspection failed; CIM may still verify the process.
+        if ($matched -and $null -ne $process) {
+            try { $stopped = $process.HasExited } catch { }
         }
-        if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-            Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
+    }
+    finally {
+        if ($null -ne $process) { $process.Dispose() }
+    }
+    return [pscustomobject]@{ Matched = $matched; Stopped = $stopped; ProcessId = $processId }
+}
+
+function Stop-BrowserReaderVerifiedProcess {
+    param([Parameter(Mandatory)]$CimProcess)
+
+    $processId = [int]$CimProcess.ProcessId
+    $process = Get-BrowserReaderProcessById -ProcessId $processId
+    if ($null -eq $process) { return }
+    try {
+        if ($process.HasExited) { return }
+        # Recheck the actual process instance, not only the PID from the CIM snapshot.
+        $null = $process.Handle
+        if (-not $CimProcess.PSObject.Properties['CreationDate'] -or $CimProcess.CreationDate -isnot [DateTime] -or
+            $process.ProcessName -ine 'node' -or
+            [Math]::Abs(($process.StartTime.ToUniversalTime() - $CimProcess.CreationDate.ToUniversalTime()).TotalSeconds) -gt 1) {
+            throw "Browser Reader process identity changed or could not be verified (PID $processId)."
+        }
+        try { $process.Kill() }
+        catch {
+            if (-not $process.HasExited) { throw }
+        }
+        if (-not $process.WaitForExit(2500)) {
+            throw "Browser Reader process did not exit (PID $processId)."
+        }
+    }
+    finally { $process.Dispose() }
+}
+
+function Stop-BrowserReaderBridge {
+    param([Parameter(Mandatory)][string]$DestinationRoot)
+
+    $root = Get-BrowserReaderRootPath -DestinationRoot $DestinationRoot
+    $configPath = Join-Path $root 'runtime\bridge-config.json'
+    $statePath = Join-Path $root 'runtime\bridge-state.json'
+    $extConfigPath = Join-Path $root 'extension\config.local.json'
+
+    $configs = @(foreach ($path in @($configPath, $extConfigPath)) {
+        $cfg = Read-BrowserReaderStopConfig -Path $path
+        if ($null -ne $cfg) { $cfg }
+    })
+    $stateExists = Test-Path -LiteralPath $statePath -PathType Leaf
+    $statePid = 0
+    $statePort = 0
+    $stateTrusted = $false
+    if ($stateExists) {
+        try {
+            $state = [IO.File]::ReadAllText($statePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($null -ne $state -and $state.PSObject.Properties['baseDir'] -and $state.PSObject.Properties['pid'] -and
+                -not [string]::IsNullOrWhiteSpace([string]$state.baseDir) -and
+                [IO.Path]::GetFullPath([string]$state.baseDir).TrimEnd('\').Equals($root.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -and
+                [int]::TryParse([string]$state.pid, [ref]$statePid) -and $statePid -gt 0) {
+                $stateTrusted = $true
+                if ($state.PSObject.Properties['port'] -and
+                    [int]::TryParse([string]$state.port, [ref]$statePort) -and $statePort -ge 1 -and $statePort -le 65535) {
+                    # A trusted state file can supply the old port even if bridge-config.json was lost.
+                }
+                else { $statePort = 0 }
+            }
+        }
+        catch { }
+    }
+
+    # Prefer authenticated shutdown. The extension may still have the previous token.
+    $candidates = @(foreach ($cfg in $configs) {
+        $cfg
+        if ($stateTrusted -and $statePort -gt 0 -and $statePort -ne $cfg.Port) {
+            [pscustomobject]@{ Port = $statePort; Token = $cfg.Token }
+        }
+    })
+    $ports = @($candidates | ForEach-Object Port | Sort-Object -Unique)
+    if ($stateTrusted -and $statePort -gt 0 -and $ports -notcontains $statePort) { $ports += $statePort }
+    $attempted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $confirmed = [Collections.Generic.HashSet[int]]::new()
+    $unconfirmed = [Collections.Generic.HashSet[int]]::new()
+    $portStates = @{}
+    foreach ($port in $ports) {
+        $portStates[[int]$port] = Get-BrowserReaderLoopbackPortState -Port $port
+    }
+    foreach ($candidate in $candidates) {
+        $port = [int]$candidate.Port
+        if ($portStates[$port] -eq 'Closed' -or -not $attempted.Add("$port/$($candidate.Token)")) { continue }
+        # The state-derived port must also correspond to the recorded PID.
+        $expectedProcessId = if ($stateTrusted -and $port -eq $statePort) { $statePid } else { 0 }
+        $result = Invoke-BrowserReaderAuthenticatedShutdown -Port $port -Token $candidate.Token -ExpectedProcessId $expectedProcessId
+        if ($result.Matched) {
+            if ($result.Stopped) {
+                [void]$confirmed.Add([int]$result.ProcessId)
+                [void]$unconfirmed.Remove([int]$result.ProcessId)
+                $portStates[$port] = 'Closed'
+            }
+            else { [void]$unconfirmed.Add([int]$result.ProcessId) }
         }
     }
 
-    # 応答しない bridge-server.mjs プロセスが残っていれば該当パス完全一致のみ停止する
+    # If HTTP was unavailable, only terminate a CIM-verified exact installation script.
+    $cimAvailable = $false
+    $processes = @()
     try {
-        $procs = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
-                Test-BrowserReaderBridgeProcessMatch -ProcessName ([string]$_.Name) -CommandLine ([string]$_.CommandLine) -ExpectedRoot $root
-            })
-        foreach ($proc in $procs) {
-            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        $processes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop)
+        $cimAvailable = $true
+    }
+    catch { }
+
+    if ($cimAvailable) {
+        foreach ($candidateProcess in $processes) {
+            $candidateId = [int]$candidateProcess.ProcessId
+            if ($confirmed.Contains($candidateId)) { continue }
+            if ([string]::IsNullOrWhiteSpace([string]$candidateProcess.CommandLine)) {
+                # An opaque node.exe is not necessarily a bridge from this installation.
+                # Only a recorded PID can block here; authenticated but unconfirmed PIDs
+                # are checked separately below. Recheck exit in case the CIM snapshot is stale.
+                if ($stateTrusted -and $candidateId -eq $statePid -and
+                    -not (Test-BrowserReaderProcessExited -ProcessId $candidateId)) {
+                    throw 'Browser Reader bridge shutdown could not be verified: CIM process command line is unavailable for the recorded PID. Close the bridge and retry.'
+                }
+                continue
+            }
+            if (Test-BrowserReaderBridgeProcessMatch -ProcessName ([string]$candidateProcess.Name) -CommandLine ([string]$candidateProcess.CommandLine) -ExpectedRoot $root) {
+                Stop-BrowserReaderVerifiedProcess -CimProcess $candidateProcess
+                [void]$confirmed.Add($candidateId)
+                [void]$unconfirmed.Remove($candidateId)
+            }
         }
     }
-    catch {
-        # CIM 利用不可環境ではスキップする
+    else {
+        # A failed CIM query is not equivalent to an empty process list. Only
+        # proceed without CIM when available evidence proves the old bridge is gone.
+        if ($stateExists -and
+            ((-not $stateTrusted -and $confirmed.Count -eq 0) -or
+             ($stateTrusted -and -not $confirmed.Contains($statePid) -and -not (Test-BrowserReaderProcessExited -ProcessId $statePid)))) {
+            throw 'Browser Reader bridge shutdown could not be verified: CIM is unavailable. Close the bridge and retry.'
+        }
+
+        $previousConfig = (Test-Path -LiteralPath $configPath -PathType Leaf) -or (Test-Path -LiteralPath $extConfigPath -PathType Leaf)
+        if ($confirmed.Count -eq 0 -and ($previousConfig -or $stateExists) -and
+            ($ports.Count -eq 0 -or @($ports | Where-Object { $portStates[[int]$_] -ne 'Closed' }).Count -gt 0)) {
+            throw 'Browser Reader bridge shutdown could not be verified: old configuration or port is unavailable. Close the bridge and retry.'
+        }
+    }
+
+    foreach ($candidateId in $unconfirmed) {
+        if (-not (Test-BrowserReaderProcessExited -ProcessId $candidateId)) {
+            throw "Browser Reader bridge shutdown could not be verified (PID $candidateId). Close the bridge and retry."
+        }
+    }
+
+    # Never discard the previous state until shutdown has been verified.
+    if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+        Remove-Item -LiteralPath $statePath -Force -ErrorAction Stop
     }
 }
 

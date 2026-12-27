@@ -1,4 +1,4 @@
-# Cursor: wpf-app-design
+# Skill: wpf-app-design (Cursor)
 
 ## 概要
 

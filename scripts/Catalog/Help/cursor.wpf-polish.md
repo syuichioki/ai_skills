@@ -1,4 +1,4 @@
-# Cursor: wpf-polish
+# Skill: wpf-polish (Cursor)
 
 ## 概要
 

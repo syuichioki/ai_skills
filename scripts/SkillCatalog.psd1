@@ -7,7 +7,7 @@
         @{
             Id = 'codex.delegate-to-cursor'
             File = 'Catalog/Packages/codex.delegate-to-cursor.psd1'
-            DisplayName = 'Codex: delegate-to-cursor'
+            DisplayName = 'Skill: delegate-to-cursor'
             Description = 'Cursor CLIへ実装作業を委譲'
             Tool = 'Codex'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.ai-runner.tools')
@@ -15,7 +15,7 @@
         @{
             Id = 'codex.wpf-app-design'
             File = 'Catalog/Packages/codex.wpf-app-design.psd1'
-            DisplayName = 'Codex: wpf-app-design'
+            DisplayName = 'Skill: wpf-app-design'
             Description = 'WPFアプリの設計・基盤構築'
             Tool = 'Codex'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-app-design', 'component.codex.wpf-guidance')
@@ -23,7 +23,7 @@
         @{
             Id = 'codex.wpf-polish'
             File = 'Catalog/Packages/codex.wpf-polish.psd1'
-            DisplayName = 'Codex: wpf-polish'
+            DisplayName = 'Skill: wpf-polish'
             Description = 'WPF画面のUI改善・レビュー'
             Tool = 'Codex'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.wpf-polish', 'component.codex.wpf-guidance')
@@ -42,7 +42,7 @@
         @{
             Id = 'codex.modern-web-guidance'
             File = 'Catalog/Packages/codex.modern-web-guidance.psd1'
-            DisplayName = 'Codex: modern-web-guidance'
+            DisplayName = 'Skill: modern-web-guidance'
             Description = 'HTML・CSS・ブラウザー API の設計ガイド'
             Tool = 'Codex'
             Optional = $true
@@ -51,7 +51,7 @@
         @{
             Id = 'cursor.wpf-app-design'
             File = 'Catalog/Packages/cursor.wpf-app-design.psd1'
-            DisplayName = 'Cursor: wpf-app-design'
+            DisplayName = 'Skill: wpf-app-design'
             Description = 'WPFアプリの設計・基盤構築'
             Tool = 'Cursor'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-app-design', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
@@ -59,7 +59,7 @@
         @{
             Id = 'cursor.wpf-polish'
             File = 'Catalog/Packages/cursor.wpf-polish.psd1'
-            DisplayName = 'Cursor: wpf-polish'
+            DisplayName = 'Skill: wpf-polish'
             Description = 'WPF画面のUI改善・レビュー'
             Tool = 'Cursor'
             Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-polish', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')

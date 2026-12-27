@@ -1,7 +1,7 @@
 @{
     Package = @{
         Id = 'codex.delegate-to-cursor'
-        DisplayName = 'Codex: delegate-to-cursor'
+        DisplayName = 'Skill: delegate-to-cursor'
         Tool = 'Codex'
         Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.ai-runner.tools')
     }

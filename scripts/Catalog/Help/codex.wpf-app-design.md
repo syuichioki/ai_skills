@@ -1,4 +1,4 @@
-# Codex: wpf-app-design
+# Skill: wpf-app-design (Codex)
 
 ## 概要
 

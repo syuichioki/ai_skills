@@ -1,6 +1,72 @@
 ﻿$repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repositoryRoot 'scripts\Private\SkillManager.ps1')
 
+function Invoke-BrowserReaderBridgeTestFixture {
+    param([string]$RepositoryRoot, [scriptblock]$Test)
+
+    $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $destinationRoot = Join-Path $tempBase ('ai-skills-br-real-bridge-' + [guid]::NewGuid().ToString('N'))
+    $bridgeProc = $null
+    $listener = $null
+    $prevDirEnv = $env:AI_SKILLS_BROWSER_READER_DIR
+    try {
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+        $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $runtimeConfig = Join-Path $root 'runtime\bridge-config.json'
+        $extensionConfig = Join-Path $root 'extension\config.local.json'
+        $statePath = Join-Path $root 'runtime\bridge-state.json'
+        $oldToken = [string]((Get-Content -Raw -LiteralPath $runtimeConfig | ConvertFrom-Json).token)
+
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        $freePort = $listener.LocalEndpoint.Port
+        $extensionListener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        try {
+            $extensionListener.Start()
+            $extensionPort = $extensionListener.LocalEndpoint.Port
+        }
+        finally { $extensionListener.Stop() }
+        $listener.Stop()
+        [IO.File]::WriteAllText($runtimeConfig, (([ordered]@{ port = $freePort; token = $oldToken; createdAt = [DateTime]::UtcNow.ToString('o') }) | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($extensionConfig, (([ordered]@{ port = $extensionPort; token = $oldToken }) | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+
+        $bridgeScript = Join-Path $root 'server\bridge-server.mjs'
+        $env:AI_SKILLS_BROWSER_READER_DIR = $root
+        try { $bridgeProc = Start-Process -FilePath 'node' -ArgumentList ('"' + $bridgeScript + '"') -PassThru -WindowStyle Hidden }
+        finally { $env:AI_SKILLS_BROWSER_READER_DIR = $prevDirEnv }
+
+        $ready = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Milliseconds 100
+            try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:$freePort/health" -Headers @{ 'X-Bridge-Token' = $oldToken } -TimeoutSec 1 -ErrorAction Stop
+                if ($health.ok -and $health.pid -eq $bridgeProc.Id) { $ready = $true; break }
+            }
+            catch { }
+        }
+        $ready | Should Be $true
+        $fixture = [pscustomobject]@{
+            RepositoryRoot = $RepositoryRoot; DestinationRoot = $destinationRoot; Process = $bridgeProc; Token = $oldToken
+            RuntimeConfig = $runtimeConfig; ExtensionConfig = $extensionConfig; StatePath = $statePath; Port = $freePort
+        }
+        & $Test $fixture
+    }
+    finally {
+        $env:AI_SKILLS_BROWSER_READER_DIR = $prevDirEnv
+        if ($null -ne $listener) { $listener.Stop() }
+        if ($null -ne $bridgeProc -and -not $bridgeProc.HasExited) {
+            Stop-Process -InputObject $bridgeProc -Force -ErrorAction SilentlyContinue
+            $null = $bridgeProc.WaitForExit(3000)
+        }
+        if (Test-Path -LiteralPath $destinationRoot) {
+            $resolved = (Resolve-Path -LiteralPath $destinationRoot).Path
+            if ([IO.Path]::GetDirectoryName($resolved).TrimEnd('\') -ieq $tempBase.TrimEnd('\') -and [IO.Path]::GetFileName($resolved) -like 'ai-skills-br-real-bridge-*') {
+                Remove-Item -LiteralPath $resolved -Force -Recurse
+            }
+        }
+    }
+}
+
 Describe 'Skill catalog loading' {
     It 'keeps the package index complete and unique' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
@@ -10,6 +76,31 @@ Describe 'Skill catalog loading' {
         $index.PackageById['codex.modern-web-guidance'].Optional | Should Be $true
         $index.PackageById['mcp.browser-reader'].Optional | Should Be $true
         $index.PackageById['ai.peer-review'].Optional | Should Be $true
+    }
+
+    It 'uses Skill labels for AI-specific skills while retaining their target and package ID' {
+        $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
+        $expected = @{
+            'codex.delegate-to-cursor' = 'Skill: delegate-to-cursor'
+            'codex.wpf-app-design' = 'Skill: wpf-app-design'
+            'codex.wpf-polish' = 'Skill: wpf-polish'
+            'codex.modern-web-guidance' = 'Skill: modern-web-guidance'
+            'cursor.wpf-app-design' = 'Skill: wpf-app-design'
+            'cursor.wpf-polish' = 'Skill: wpf-polish'
+        }
+        foreach ($id in $expected.Keys) {
+            $entry = $index.PackageById[$id]
+            $definition = Get-SkillPackageDefinition -CatalogIndex $index -RepositoryRoot $repositoryRoot -PackageId $id
+            $entry.DisplayName | Should Be $expected[$id]
+            $definition.Package.DisplayName | Should Be $expected[$id]
+            $entry.Tool | Should Be ($id.Split('.')[0])
+            $definition.Package.Tool | Should Be $entry.Tool
+            $definition.Package.Id | Should Be $id
+        }
+
+        $index.PackageById['mcp.serena'].DisplayName | Should Be 'MCP: Serena'
+        $index.PackageById['codex.wpf-polish.visual-check'].DisplayName | Should Be 'WPF visual verification addon'
+        $index.PackageById['cursor.wpf-polish.visual-check'].DisplayName | Should Be 'WPF visual verification addon'
     }
 
     It 'loads the catalog in Windows PowerShell when it contains Japanese descriptions' {
@@ -33,9 +124,10 @@ Describe 'Skill catalog loading' {
             $escapedTempRoot = $tempRoot.Replace("'", "''")
             $command = "& '$escapedScriptPath' -Action Install -SkillId mcp.serena -Target Antigravity -DestinationRoot '$escapedTempRoot' -SkipBootstrap -NoBackup -WhatIf"
 
-            $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
+            $output = & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command
             $LASTEXITCODE | Should Be 0
-            (@($output) -join "`n") | Should Match 'What if:'
+            (@($output) -join "`n") | Should Match 'Update Antigravity Serena MCP entry'
+            Test-Path -LiteralPath (Join-Path $tempRoot '.gemini\config\mcp_config.json') | Should Be $false
         }
         finally {
             if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Force -Recurse }
@@ -416,6 +508,8 @@ Describe 'Skill catalog loading' {
     }
 
     It 'installs and uninstalls mcp.browser-reader cleanly across multiple targets with IgnoreFiles' {
+        # File-operation test: the real default port may belong to the user's bridge.
+        Mock Get-BrowserReaderLoopbackPortState { 'Closed' }
         $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-browser-reader-test-' + [guid]::NewGuid().ToString('N'))
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
@@ -520,9 +614,8 @@ Describe 'Skill catalog loading' {
         }
     }
 
-    It 'detects case-only token mismatch as MissingRuntime and stops a stale bridge on config regeneration' {
-        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-case-restart-' + [guid]::NewGuid().ToString('N'))
-        $bridgeProc = $null
+    It 'repairs case-only token mismatch as MissingRuntime' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-case-token-' + [guid]::NewGuid().ToString('N'))
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
             Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
@@ -550,50 +643,8 @@ Describe 'Skill catalog loading' {
             $repairedRunCfg = Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json
             ($repairedExtCfg.token -ceq $repairedRunCfg.token) | Should Be $true
 
-            # 2) 一時空きポートで実ブリッジを起動し、bridge-config.json 削除後の再生成で旧ブリッジが停止すること
-            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-            $listener.Start()
-            $freePort = $listener.LocalEndpoint.Port
-            $listener.Stop()
-
-            $oldToken = ([string]$repairedRunCfg.token)
-            [IO.File]::WriteAllText($runtimeConfigPath, (([ordered]@{ port = $freePort; token = $oldToken; createdAt = [DateTime]::UtcNow.ToString('o') }) | ConvertTo-Json -Depth 5), $utf8)
-
-            $bridgeScript = Join-Path $destinationRoot '.ai-skills\browser-reader\server\bridge-server.mjs'
-            $prevDirEnv = $env:AI_SKILLS_BROWSER_READER_DIR
-            $env:AI_SKILLS_BROWSER_READER_DIR = Join-Path $destinationRoot '.ai-skills\browser-reader'
-            try {
-                $bridgeProc = Start-Process -FilePath 'node' -ArgumentList @($bridgeScript) -PassThru -WindowStyle Hidden
-            }
-            finally {
-                $env:AI_SKILLS_BROWSER_READER_DIR = $prevDirEnv
-            }
-
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-                Start-Sleep -Milliseconds 100
-                try {
-                    $h = Invoke-RestMethod -Uri "http://127.0.0.1:$freePort/health" -Headers @{ 'X-Bridge-Token' = $oldToken } -TimeoutSec 1 -ErrorAction Stop
-                    if ($h.ok) { $ready = $true; break }
-                }
-                catch { }
-            }
-            $ready | Should Be $true
-
-            Remove-Item -LiteralPath $runtimeConfigPath -Force
-            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Antigravity -SkipBootstrap -NoBackup
-
-            $stillAlive = Get-Process -Id $bridgeProc.Id -ErrorAction SilentlyContinue
-            ($null -eq $stillAlive) | Should Be $true
-            Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf | Should Be $true
-            $newRunCfg = Get-Content -Raw $runtimeConfigPath | ConvertFrom-Json
-            $newExtCfg = Get-Content -Raw $extConfigPath | ConvertFrom-Json
-            ($newRunCfg.token -ceq $newExtCfg.token) | Should Be $true
         }
         finally {
-            if ($null -ne $bridgeProc -and -not $bridgeProc.HasExited) {
-                Stop-Process -Id $bridgeProc.Id -Force -ErrorAction SilentlyContinue
-            }
             if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
         }
     }
@@ -656,6 +707,8 @@ Describe 'Skill catalog loading' {
     }
 
     It 'applies interactive selection changes across multiple AI targets together' {
+        # File-operation test: the real default port may belong to the user's bridge.
+        Mock Get-BrowserReaderLoopbackPortState { 'Closed' }
         $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-multi-target-apply-' + [guid]::NewGuid().ToString('N'))
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
@@ -703,6 +756,8 @@ Describe 'Skill catalog loading' {
     }
 
     It 'rolls back mcp.browser-reader install when runtime config write fails and recovers on retry' {
+        # File-operation test: the real default port may belong to the user's bridge.
+        Mock Get-BrowserReaderLoopbackPortState { 'Closed' }
         $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-rollback-' + [guid]::NewGuid().ToString('N'))
         try {
             $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
@@ -895,5 +950,312 @@ Describe 'Skill catalog loading' {
         $scroll = @(Get-SkillHelpScrollbarChars -LineCount 40 -BodyVisible 5 -Offset 0)
         $scroll.Count | Should Be 5
         ($scroll -join '') | Should Match '#'
+    }
+}
+
+Describe 'Browser Reader HTTP shutdown integration' {
+    It 'stops a real bridge by authenticated HTTP when CIM is unavailable and runtime config is lost' {
+        Mock Get-CimInstance { throw 'CIM unavailable in test' }
+        Invoke-BrowserReaderBridgeTestFixture -RepositoryRoot $repositoryRoot -Test {
+            param($fixture)
+            # Only the extension token and bridge-state.json contain enough information
+            # to authenticate the old bridge at its actual port.
+            Remove-Item -LiteralPath $fixture.RuntimeConfig -Force
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $fixture.RepositoryRoot -DestinationRoot $fixture.DestinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $fixture.Process.WaitForExit(3000) | Should Be $true
+            Test-Path -LiteralPath $fixture.StatePath | Should Be $false
+            $newRunCfg = Get-Content -Raw -LiteralPath $fixture.RuntimeConfig | ConvertFrom-Json
+            $newExtCfg = Get-Content -Raw -LiteralPath $fixture.ExtensionConfig | ConvertFrom-Json
+            ($newRunCfg.token -ceq $newExtCfg.token) | Should Be $true
+            ($newRunCfg.token -cne $fixture.Token) | Should Be $true
+        }
+    }
+}
+
+Describe 'Browser Reader CIM fallback' {
+    It 'uses verified CIM process identity when old HTTP credentials are unavailable' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-cim-unit-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+            $runtimeDir = Join-Path $root 'runtime'
+            New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+            $statePath = Join-Path $runtimeDir 'bridge-state.json'
+            $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') }
+            [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json))
+            Mock Get-BrowserReaderLoopbackPortState { 'Open' }
+            Mock Get-CimInstance {
+                [pscustomobject]@{ Name = 'node.exe'; ProcessId = 12345; CommandLine = ('node "' + (Join-Path $root 'server\bridge-server.mjs') + '"'); CreationDate = [DateTime]::UtcNow }
+                [pscustomobject]@{ Name = 'node.exe'; ProcessId = 67890; CommandLine = 'node "C:\unrelated\server\bridge-server.mjs"'; CreationDate = [DateTime]::UtcNow }
+            }
+            Mock Stop-BrowserReaderVerifiedProcess { }
+
+            Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
+
+            Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 1 -Exactly -Scope It -ParameterFilter { $CimProcess.ProcessId -eq 12345 }
+            Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It -ParameterFilter { $CimProcess.ProcessId -eq 67890 }
+            Test-Path -LiteralPath $statePath | Should Be $false
+            Test-Path -LiteralPath (Join-Path $runtimeDir 'bridge-config.json') | Should Be $true
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+}
+
+Describe 'Browser Reader unrelated opaque CIM process' {
+    It 'repairs a crashed bridge with stale state even when an unrelated node command line is unavailable' {
+        $destinationRoot = Join-Path $TestDrive 'crashed-bridge'
+        $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $runtimeDir = Join-Path $root 'runtime'
+        $extensionDir = Join-Path $root 'extension'
+        New-Item -ItemType Directory -Path $runtimeDir,$extensionDir -Force | Out-Null
+        $statePath = Join-Path $runtimeDir 'bridge-state.json'
+        $runtimeConfig = Join-Path $runtimeDir 'bridge-config.json'
+        $extConfig = Join-Path $extensionDir 'config.local.json'
+        $oldToken = 'a' * 64
+        $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') }
+        [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json))
+        [IO.File]::WriteAllText($extConfig, (@{ port = 17823; token = $oldToken } | ConvertTo-Json))
+        Mock Get-BrowserReaderLoopbackPortState { 'Closed' }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ Name = 'node.exe'; ProcessId = 67890; CommandLine = $null; CreationDate = [DateTime]::UtcNow }
+        }
+        Mock Stop-BrowserReaderVerifiedProcess { throw 'Unrelated process must not be stopped' }
+
+        Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
+
+        Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It
+        Test-Path -LiteralPath $statePath | Should Be $false
+        Test-Path -LiteralPath $runtimeConfig | Should Be $true
+        (Test-BrowserReaderRuntimeConfigValid -DestinationRoot $destinationRoot) | Should Be $true
+        $newConfig = Get-Content -Raw -LiteralPath $runtimeConfig | ConvertFrom-Json
+        ($newConfig.token -cne $oldToken) | Should Be $true
+    }
+}
+
+Describe 'Browser Reader opaque recorded process' {
+    It 'still refuses to regenerate settings when the recorded live PID has no command line' {
+        $destinationRoot = Join-Path $TestDrive 'unverified-bridge'
+        $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $runtimeDir = Join-Path $root 'runtime'
+        $extensionDir = Join-Path $root 'extension'
+        New-Item -ItemType Directory -Path $runtimeDir,$extensionDir -Force | Out-Null
+        $statePath = Join-Path $runtimeDir 'bridge-state.json'
+        $runtimeConfig = Join-Path $runtimeDir 'bridge-config.json'
+        $extConfig = Join-Path $extensionDir 'config.local.json'
+        $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json
+        $credentials = @{ port = 17823; token = ('a' * 64) } | ConvertTo-Json
+        [IO.File]::WriteAllText($statePath, $state)
+        [IO.File]::WriteAllText($extConfig, $credentials)
+        Mock Get-BrowserReaderLoopbackPortState { 'Open' }
+        Mock Invoke-BrowserReaderAuthenticatedShutdown { [pscustomobject]@{ Matched = $false; Stopped = $false; ProcessId = 0 } }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ Name = 'node.exe'; ProcessId = 12345; CommandLine = $null; CreationDate = [DateTime]::UtcNow }
+        }
+        Mock Test-BrowserReaderProcessExited { $false }
+        Mock Stop-BrowserReaderVerifiedProcess { throw 'Must not force an unverified PID' }
+
+        $errorMessage = ''
+        try { Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot }
+        catch { $errorMessage = $_.Exception.Message }
+        $errorMessage | Should Match 'command line is unavailable for the recorded PID'
+        Test-Path -LiteralPath $runtimeConfig | Should Be $false
+        [IO.File]::ReadAllText($statePath) | Should Be $state
+        [IO.File]::ReadAllText($extConfig) | Should Be $credentials
+        Assert-MockCalled Test-BrowserReaderProcessExited -Times 1 -Exactly -Scope It -ParameterFilter { $ProcessId -eq 12345 }
+        Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It
+    }
+}
+
+Describe 'Browser Reader exited opaque recorded process' {
+    It 'ignores a recorded PID which exited after the CIM snapshot' {
+        $destinationRoot = Join-Path $TestDrive 'exited-bridge'
+        $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $runtimeDir = Join-Path $root 'runtime'
+        New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+        $statePath = Join-Path $runtimeDir 'bridge-state.json'
+        $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json
+        [IO.File]::WriteAllText($statePath, $state)
+        Mock Get-BrowserReaderLoopbackPortState { 'Closed' }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ Name = 'node.exe'; ProcessId = 12345; CommandLine = $null; CreationDate = [DateTime]::UtcNow }
+        }
+        Mock Test-BrowserReaderProcessExited { $true }
+        Mock Stop-BrowserReaderVerifiedProcess { throw 'Exited process must not be stopped' }
+
+        Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
+
+        Test-Path -LiteralPath $statePath | Should Be $false
+        Test-Path -LiteralPath (Join-Path $runtimeDir 'bridge-config.json') | Should Be $true
+        Assert-MockCalled Test-BrowserReaderProcessExited -Times 1 -Exactly -Scope It -ParameterFilter { $ProcessId -eq 12345 }
+        Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It
+    }
+}
+
+Describe 'Browser Reader authenticated opaque process' {
+    It 'still refuses to regenerate settings when an authenticated PID has not exited and CIM cannot identify it' {
+        $destinationRoot = Join-Path $TestDrive 'authenticated-bridge'
+        $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+        $runtimeDir = Join-Path $root 'runtime'
+        $extensionDir = Join-Path $root 'extension'
+        New-Item -ItemType Directory -Path $runtimeDir,$extensionDir -Force | Out-Null
+        $extConfig = Join-Path $extensionDir 'config.local.json'
+        $credentials = @{ port = 17823; token = ('a' * 64) } | ConvertTo-Json
+        [IO.File]::WriteAllText($extConfig, $credentials)
+        Mock Get-BrowserReaderLoopbackPortState { 'Open' }
+        Mock Invoke-BrowserReaderAuthenticatedShutdown { [pscustomobject]@{ Matched = $true; Stopped = $false; ProcessId = 12345 } }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ Name = 'node.exe'; ProcessId = 12345; CommandLine = $null; CreationDate = [DateTime]::UtcNow }
+        }
+        Mock Test-BrowserReaderProcessExited { $false }
+        Mock Stop-BrowserReaderVerifiedProcess { throw 'Must not force an unverified PID' }
+
+        $errorMessage = ''
+        try { Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot }
+        catch { $errorMessage = $_.Exception.Message }
+        $errorMessage | Should Match 'shutdown could not be verified \(PID 12345\)'
+        Test-Path -LiteralPath (Join-Path $runtimeDir 'bridge-config.json') | Should Be $false
+        [IO.File]::ReadAllText($extConfig) | Should Be $credentials
+        Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It
+    }
+}
+
+Describe 'Browser Reader unavailable shutdown' {
+    It 'preserves runtime state and credentials when neither authenticated shutdown nor CIM can verify exit' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-stop-failure-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+            $runtimeDir = Join-Path $root 'runtime'
+            $extensionDir = Join-Path $root 'extension'
+            New-Item -ItemType Directory -Path $runtimeDir,$extensionDir -Force | Out-Null
+            $statePath = Join-Path $runtimeDir 'bridge-state.json'
+            $runtimeConfig = Join-Path $runtimeDir 'bridge-config.json'
+            $extConfig = Join-Path $extensionDir 'config.local.json'
+            $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json
+            $credentials = @{ port = 17823; token = ('a' * 64) } | ConvertTo-Json
+            [IO.File]::WriteAllText($statePath, $state)
+            [IO.File]::WriteAllText($extConfig, $credentials)
+            Mock Get-BrowserReaderLoopbackPortState { 'Open' }
+            Mock Invoke-BrowserReaderAuthenticatedShutdown { [pscustomobject]@{ Matched = $true; Stopped = $false; ProcessId = 12345 } }
+            Mock Get-CimInstance { throw 'CIM unavailable in test' }
+            Mock Test-BrowserReaderProcessExited { $false }
+            Mock Stop-BrowserReaderVerifiedProcess { throw 'Must not force an unverified PID' }
+
+            $errorMessage = ''
+            try { Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot }
+            catch { $errorMessage = $_.Exception.Message }
+            $errorMessage | Should Match 'shutdown could not be verified'
+            Test-Path -LiteralPath $runtimeConfig | Should Be $false
+            [IO.File]::ReadAllText($statePath) | Should Be $state
+            [IO.File]::ReadAllText($extConfig) | Should Be $credentials
+            Assert-MockCalled Stop-BrowserReaderVerifiedProcess -Times 0 -Exactly -Scope It
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+}
+
+Describe 'Browser Reader verified stop failure' {
+    It 'preserves state when a CIM-verified process cannot be stopped' {
+        $destinationRoot = Join-Path ([IO.Path]::GetTempPath()) ('ai-skills-br-cim-failure-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $root = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+            $runtimeDir = Join-Path $root 'runtime'
+            New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+            $statePath = Join-Path $runtimeDir 'bridge-state.json'
+            $state = @{ pid = 12345; port = 17823; baseDir = $root; startedAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json
+            [IO.File]::WriteAllText($statePath, $state)
+            Mock Get-BrowserReaderLoopbackPortState { 'Open' }
+            Mock Get-CimInstance {
+                [pscustomobject]@{ Name = 'node.exe'; ProcessId = 12345; CommandLine = ('node "' + (Join-Path $root 'server\bridge-server.mjs') + '"'); CreationDate = [DateTime]::UtcNow }
+            }
+            Mock Stop-BrowserReaderVerifiedProcess { throw 'Process did not exit' }
+
+            $errorMessage = ''
+            try { Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot }
+            catch { $errorMessage = $_.Exception.Message }
+            $errorMessage | Should Match 'Process did not exit'
+            [IO.File]::ReadAllText($statePath) | Should Be $state
+            Test-Path -LiteralPath (Join-Path $runtimeDir 'bridge-config.json') | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $destinationRoot) { Remove-Item -LiteralPath $destinationRoot -Force -Recurse }
+        }
+    }
+}
+
+Describe 'Browser Reader real process with simulated CIM identity' {
+    It 'terminates only the verified real bridge when HTTP credentials are lost' {
+        Invoke-BrowserReaderBridgeTestFixture -RepositoryRoot $repositoryRoot -Test {
+            param($fixture)
+            $root = Get-BrowserReaderRootPath -DestinationRoot $fixture.DestinationRoot
+            $fixtureCim = [pscustomobject]@{
+                Name = 'node.exe'
+                ProcessId = $fixture.Process.Id
+                CommandLine = ('node "' + (Join-Path $root 'server\bridge-server.mjs') + '"')
+                CreationDate = $fixture.Process.StartTime
+            }
+            Mock Get-CimInstance { $fixtureCim }
+            Remove-Item -LiteralPath $fixture.RuntimeConfig,$fixture.ExtensionConfig -Force
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $fixture.RepositoryRoot -DestinationRoot $fixture.DestinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $fixture.Process.WaitForExit(3000) | Should Be $true
+            Test-Path -LiteralPath $fixture.StatePath | Should Be $false
+            $newRunCfg = Get-Content -Raw -LiteralPath $fixture.RuntimeConfig | ConvertFrom-Json
+            $newExtCfg = Get-Content -Raw -LiteralPath $fixture.ExtensionConfig | ConvertFrom-Json
+            ($newRunCfg.token -ceq $newExtCfg.token) | Should Be $true
+        }
+    }
+}
+
+Describe 'Browser Reader failed shutdown transaction integration' {
+    It 'rolls back runtime repair when the real old bridge cannot be authenticated or verified' {
+        Mock Get-CimInstance { throw 'CIM unavailable in test' }
+        Invoke-BrowserReaderBridgeTestFixture -RepositoryRoot $repositoryRoot -Test {
+            param($fixture)
+            $extension = Get-Content -Raw -LiteralPath $fixture.ExtensionConfig | ConvertFrom-Json
+            do { $extension.token = New-BrowserReaderRandomToken } while ($extension.token -ceq $fixture.Token)
+            [IO.File]::WriteAllText($fixture.ExtensionConfig, ($extension | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+            $previousExtension = [IO.File]::ReadAllText($fixture.ExtensionConfig)
+            $previousState = [IO.File]::ReadAllText($fixture.StatePath)
+            Remove-Item -LiteralPath $fixture.RuntimeConfig -Force
+
+            $errorMessage = ''
+            try {
+                Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $fixture.RepositoryRoot -DestinationRoot $fixture.DestinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+            }
+            catch { $errorMessage = $_.Exception.Message }
+            $errorMessage | Should Match 'shutdown could not be verified'
+            Test-Path -LiteralPath $fixture.RuntimeConfig | Should Be $false
+            [IO.File]::ReadAllText($fixture.ExtensionConfig) | Should Be $previousExtension
+            [IO.File]::ReadAllText($fixture.StatePath) | Should Be $previousState
+            $fixture.Process.WaitForExit(100) | Should Be $false
+            $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($fixture.Port)/health" -Headers @{ 'X-Bridge-Token' = $fixture.Token } -TimeoutSec 2 -ErrorAction Stop
+            $health.ok | Should Be $true
+        }
+    }
+}
+
+Describe 'Browser Reader real CIM shutdown integration' {
+    $realCimAvailable = $false
+    try {
+        $self = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop
+        $realCimAvailable = ($null -ne $self -and $self.CreationDate -is [DateTime] -and -not [string]::IsNullOrWhiteSpace([string]$self.CommandLine))
+    }
+    catch { }
+    It 'stops a real bridge through CIM when no valid HTTP credentials remain (requires CIM)' -Skip:(-not $realCimAvailable) {
+        Invoke-BrowserReaderBridgeTestFixture -RepositoryRoot $repositoryRoot -Test {
+            param($fixture)
+            Remove-Item -LiteralPath $fixture.RuntimeConfig,$fixture.ExtensionConfig -Force
+            Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.browser-reader') -RepositoryRoot $fixture.RepositoryRoot -DestinationRoot $fixture.DestinationRoot -Target Antigravity -SkipBootstrap -NoBackup
+
+            $fixture.Process.WaitForExit(3000) | Should Be $true
+            Test-Path -LiteralPath $fixture.StatePath | Should Be $false
+            $newRunCfg = Get-Content -Raw -LiteralPath $fixture.RuntimeConfig | ConvertFrom-Json
+            $newExtCfg = Get-Content -Raw -LiteralPath $fixture.ExtensionConfig | ConvertFrom-Json
+            ($newRunCfg.token -ceq $newExtCfg.token) | Should Be $true
+        }
     }
 }

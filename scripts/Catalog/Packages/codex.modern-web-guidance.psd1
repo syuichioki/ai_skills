@@ -1,7 +1,7 @@
 @{
     Package = @{
         Id = 'codex.modern-web-guidance'
-        DisplayName = 'Codex: modern-web-guidance'
+        DisplayName = 'Skill: modern-web-guidance'
         Tool = 'Codex'
         Optional = $true
         Prerequisites = @(

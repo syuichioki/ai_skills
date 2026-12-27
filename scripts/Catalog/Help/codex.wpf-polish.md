@@ -1,4 +1,4 @@
-# Codex: wpf-polish
+# Skill: wpf-polish (Codex)
 
 ## 概要
 

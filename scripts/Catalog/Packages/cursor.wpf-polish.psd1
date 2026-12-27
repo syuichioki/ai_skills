@@ -1,7 +1,7 @@
 @{
     Package = @{
         Id = 'cursor.wpf-polish'
-        DisplayName = 'Cursor: wpf-polish'
+        DisplayName = 'Skill: wpf-polish'
         Tool = 'Cursor'
         Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.cursor.wpf-polish', 'component.cursor.wpf-guidance', 'component.cursor.wpf-rule')
     }

@@ -1,4 +1,4 @@
-# Codex: delegate-to-cursor
+# Skill: delegate-to-cursor (Codex)
 
 ## 概要
 
