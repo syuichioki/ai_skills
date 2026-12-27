@@ -834,7 +834,7 @@ Describe 'Skill catalog loading' {
         (($codexComponents -join '|')) | Should Not Match 'component\.codex\.context-mode-(mcp|hooks)'
         (($legacyComponents -join '|')) | Should Not Match 'component\.codex\.context-mode-(mcp|hooks)'
         (($cursorComponents -join '|')) | Should Match 'component\.cursor\.context-mode-mcp'
-        (($cursorComponents -join '|')) | Should Match 'component\.cursor\.context-mode-hooks'
+        (($cursorComponents -join '|')) | Should Not Match 'component\.cursor\.context-mode-hooks'
         (($antigravityComponents -join '|')) | Should Match 'component\.antigravity\.context-mode-mcp'
     }
 

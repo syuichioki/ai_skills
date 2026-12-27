@@ -8,8 +8,8 @@ Context7（Upstash）は、プログラミングライブラリ／フレーム�
 
 このパッケージは次を導入します。
 
-- Codex / Cursor 双方の `context7` skill
-- Cursor / Codex の Context7 MCP 設定
+- Codex / Cursor / Antigravity の `context7` skill
+- Remote HTTP MCP 設定（`https://mcp.context7.com/mcp`）
 - Cursor rule と AGENTS 案内
 
 典型的な流れ:
@@ -28,17 +28,17 @@ Context7（Upstash）は、プログラミングライブラリ／フレーム�
 
 ## AIの内部動作の留意事項
 
-- Node.js が必要
-- 利用形態によっては Context7 API キー（`CONTEXT7_API_KEY`）が必要
+- Node.js 不要（Remote HTTP MCP エンドポイントへ直接接続）
+- 匿名利用は既定レート制限で動作。高レート制限が必要な場合のみ Context7 API キー（`CONTEXT7_API_KEY`）を環境変数・ヘッダー／`bearer_token_env_var` で指定
 - ネットワーク接続が前提（オフラインでは使えない）
 - リポジトリ固有の社内コードや非公開 API には無効
 - ライブラリ ID の取り違えがあると的外れなドキュメントを返す
 
 ## 前提条件
 
-- Node.js
-- 必要に応じて Context7 API キー
-- Codex および／または Cursor
+- ネットワーク接続（`https://mcp.context7.com/mcp`）
+- 必要に応じて Context7 API キー（または OAuth 連携）
+- Codex / Cursor / Antigravity
 
 ## 向いている用途 / 向いていない用途
 

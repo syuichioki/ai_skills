@@ -172,6 +172,147 @@ public sealed class ReviewRunnerTests
     }
 
     [Fact]
+    public void ValidateFindings_ExtractsJsonEvenAfterUnclosedBraceInPrecedingProse()
+    {
+        var raw = "PowerShell hashtable @{ note: 'unclosed {\"summary\":\"ok\",\"findings\":[]} end";
+
+        var result = ReviewRunner.ValidateFindings(raw);
+
+        Assert.Equal("ok", result.Summary);
+        Assert.Empty(result.Findings);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_PrefersLastTurnOrConcatenatedResult()
+    {
+        var state = new CursorRunState
+        {
+            HasResult = true,
+            ResultIsSuccess = true,
+            LastAssistantTurnAfterTools = "{\"summary\":\"clean\",\"findings\":[]}",
+            FinalResult = "Serena を初期化し、変更された実装と周辺ファイルを照合します。{\"summary\":\"clean\",\"findings\":[]}"
+        };
+
+        var json = ReviewRunner.SelectCursorFindingsCandidate(state);
+        var validated = ReviewRunner.ValidateFindings(json);
+
+        Assert.Equal("clean", validated.Summary);
+        Assert.Empty(validated.Findings);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_ReportsMissingResultEventClearly()
+    {
+        var state = new CursorRunState
+        {
+            HasResult = false,
+            FinalMessage = "Serena を初期化し、変更された実装と周辺ファイルを照合します。",
+            LastAssistantTurnAfterTools = null,
+            ParseFailures = 1
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+        {
+            try
+            {
+                ReviewRunner.SelectCursorFindingsCandidate(state, "tool:ツール呼出し", 88, 24);
+            }
+            catch (Exception inner)
+            {
+                throw new InvalidOperationException(inner.Message, inner);
+            }
+        });
+
+        Assert.Contains("result イベント", ex.Message);
+        Assert.Contains("Serena を初期化し", ex.Message);
+        Assert.Contains("1件", ex.Message);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_RejectsMissingResultOrErrorEvenWhenEarlierTurnHasJson()
+    {
+        var missingResultState = new CursorRunState
+        {
+            HasResult = false,
+            LastAssistantTurnAfterTools = "{\"summary\":\"stale\",\"findings\":[]}",
+            FinalMessage = "{\"summary\":\"stale\",\"findings\":[]}"
+        };
+        missingResultState.AssistantTurns.Add("{\"summary\":\"stale\",\"findings\":[]}");
+
+        var missingEx = Assert.ThrowsAny<Exception>(() =>
+            ReviewRunner.SelectCursorFindingsCandidate(missingResultState, "tool:ctx_execute", 25, 18, "permission required: context-mode__ctx_execute"));
+        Assert.Contains("result イベント", missingEx.Message);
+        Assert.Contains("permission required", missingEx.Message);
+
+        var errorResultState = new CursorRunState
+        {
+            HasResult = true,
+            ResultIsError = true,
+            ResultIsSuccess = false,
+            LastAssistantTurnAfterTools = "{\"summary\":\"stale\",\"findings\":[]}",
+            FinalResult = "cursor failed"
+        };
+        var errorEx = Assert.ThrowsAny<Exception>(() =>
+            ReviewRunner.SelectCursorFindingsCandidate(errorResultState, "result", 12, 2));
+        Assert.Contains("エラー結果", errorEx.Message);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_PrefersLastTurnOverExampleJsonInConcatenatedResult()
+    {
+        var state = new CursorRunState
+        {
+            HasResult = true,
+            ResultIsSuccess = true,
+            LastAssistantTurnAfterTools = "{\"summary\":\"final-turn\",\"findings\":[]}",
+            FinalResult = "Example: {\"summary\":\"example\",\"findings\":[]} {\"summary\":\"final-turn\",\"findings\":[]}"
+        };
+        state.AssistantTurns.Add("Example: {\"summary\":\"example\",\"findings\":[]}");
+        state.AssistantTurns.Add("{\"summary\":\"final-turn\",\"findings\":[]}");
+
+        var selected = ReviewRunner.SelectCursorFindingsCandidate(state);
+        var validated = ReviewRunner.ValidateFindings(selected);
+
+        Assert.Equal("final-turn", validated.Summary);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_PrefersLastJsonInFinalResultWhenLastTurnHasNoJson()
+    {
+        var state = new CursorRunState
+        {
+            HasResult = true,
+            ResultIsSuccess = true,
+            LastAssistantTurnAfterTools = "Done reviewing.",
+            FinalResult = "Example: {\"summary\":\"example\",\"findings\":[]} Real: {\"summary\":\"real-final\",\"findings\":[]}"
+        };
+        state.AssistantTurns.Add("Example: {\"summary\":\"example\",\"findings\":[]}");
+        state.AssistantTurns.Add("Done reviewing.");
+
+        var selected = ReviewRunner.SelectCursorFindingsCandidate(state);
+        var validated = ReviewRunner.ValidateFindings(selected);
+
+        Assert.Equal("real-final", validated.Summary);
+    }
+
+    [Fact]
+    public void SelectCursorFindingsCandidate_PrefersLastJsonInLastAssistantTurnAfterTools()
+    {
+        var state = new CursorRunState
+        {
+            HasResult = true,
+            ResultIsSuccess = true,
+            LastAssistantTurnAfterTools = "Example: {\"summary\":\"example\",\"findings\":[]} Real: {\"summary\":\"final-real\",\"findings\":[]}",
+            FinalResult = "Example: {\"summary\":\"example\",\"findings\":[]} Real: {\"summary\":\"final-real\",\"findings\":[]}"
+        };
+
+        var selected = ReviewRunner.SelectCursorFindingsCandidate(state);
+        var validated = ReviewRunner.ValidateFindings(selected);
+
+        Assert.Equal("final-real", validated.Summary);
+    }
+
+    [Fact]
     public void ResolveProgressViewerExecutable_PrefersOverrideThenAdjacentThenSiblingRepoBuild()
     {
         var root = Path.Combine(Path.GetTempPath(), $"ai-runner-viewer-{Guid.NewGuid():N}");
@@ -197,5 +338,81 @@ public sealed class ReviewRunnerTests
         {
             if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
         }
+    }
+
+    [Fact]
+    public void CursorReadOnlyMcpDenyRules_BlockMutatingToolsAndAllowReadOnlyTools()
+    {
+        static bool MatchesGlob(string pattern, string value)
+        {
+            var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*") + "$";
+            return System.Text.RegularExpressions.Regex.IsMatch(value, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        string[] readOnlyTools =
+        [
+            "codegraph__codegraph_explore",
+            "context-mode__ctx_execute",
+            "context-mode__ctx_batch",
+            "context-mode__ctx_index",
+            "context-mode__ctx_search",
+            "context-mode__ctx_resume",
+            "context-mode__ctx_stats",
+            "context-mode__ctx_doctor",
+            "serena__find_symbol",
+            "serena__find_referencing_symbols",
+            "serena__get_symbols_overview",
+            "context7__query-docs",
+            "github__issue_read",
+            "github__get_file_contents",
+            "browser-reader__browser_get_text",
+            "browser-reader__browser_list_tabs"
+        ];
+        foreach (var tool in readOnlyTools)
+        {
+            Assert.DoesNotContain(ReviewRunner.CursorReadOnlyMcpDenyRules, rule => MatchesGlob(rule, tool));
+        }
+
+        string[] mutatingTools =
+        [
+            "serena__replace_content",
+            "serena__insert_after_symbol",
+            "serena__rename_symbol",
+            "serena__safe_delete_symbol",
+            "serena__write_memory",
+            "serena__edit_memory",
+            "serena__delete_memory",
+            "serena__execute_shell_command",
+            "github__issue_write",
+            "github__pull_request_review_write",
+            "github__sub_issue_write",
+            "github__close_issue",
+            "slack__send_message",
+            "slack__slack_send_message",
+            "user-Slack__slack_send_message",
+            "gmail__gmail_send_email",
+            "mail__mail_trash_email",
+            "mail__trash_email",
+            "forum__post_reply",
+            "context-mode__ctx_purge",
+            "context-mode__ctx_upgrade"
+        ];
+        foreach (var tool in mutatingTools)
+        {
+            Assert.Contains(ReviewRunner.CursorReadOnlyMcpDenyRules, rule => MatchesGlob(rule, tool));
+        }
+    }
+
+    [Theory]
+    [InlineData("Usage: grok [OPTIONS]\n  --allow <RULE>\n  --deny <RULE>", true)]
+    [InlineData("Usage: cursor-agent [options]\n  --print\n  --mode <mode>\n  --approve-mcps", false)]
+    [InlineData("Usage: custom\n  --allow <RULE>", false)]
+    [InlineData("Usage: custom\n  --deny <RULE>", false)]
+    [InlineData("Usage: custom\n  --allowed-tools <TOOLS>\n  --denied-tools <TOOLS>", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void SupportsCursorPermissionRuleFlags_RequiresBothExactFlags(string? helpText, bool expected)
+    {
+        Assert.Equal(expected, ReviewRunner.SupportsCursorPermissionRuleFlags(helpText));
     }
 }

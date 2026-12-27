@@ -9,7 +9,7 @@ description: Use CodeGraph MCP for callers/callees, impact analysis, and symbol 
 
 1. From the repository root, check for `.codegraph`.
 2. If it is missing, run `codegraph init` before relying on the graph.
-3. After substantive code edits, run `codegraph sync`.
+3. After substantive code edits, run `codegraph sync` (or `codegraph index` after upgrading CodeGraph to refresh newly supported properties and symbols).
 4. If initialization or synchronization fails, use Serena or scoped local search.
 
 ## Explore

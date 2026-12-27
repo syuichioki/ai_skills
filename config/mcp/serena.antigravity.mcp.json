@@ -10,7 +10,9 @@
         "serena",
         "start-mcp-server",
         "--context",
-        "antigravity"
+        "antigravity",
+        "--open-web-dashboard",
+        "false"
       ]
     }
   }

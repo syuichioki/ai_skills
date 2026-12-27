@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace AiRunner.Shared;
@@ -11,8 +12,56 @@ public sealed class CursorRunState
     /// <summary>Cursorが最後に返した実行結果です。</summary>
     public string? FinalResult { get; set; }
 
+    /// <summary>result イベントを受信したかどうかです。</summary>
+    public bool HasResult { get; set; }
+
+    /// <summary>result イベントが成功（subtype=success かつ is_error!=true）かどうかです。</summary>
+    public bool ResultIsSuccess { get; set; }
+
+    /// <summary>result イベントがエラーかどうかです。</summary>
+    public bool ResultIsError { get; set; }
+
+    /// <summary>完了した各 assistant ターンの本文一覧です。</summary>
+    public List<string> AssistantTurns { get; } = [];
+
+    /// <summary>直近のツール呼び出し以降に出力された最後の assistant ターン本文です。</summary>
+    public string? LastAssistantTurnAfterTools { get; set; }
+
+    /// <summary>--stream-partial-output のデルタを蓄積する一時バッファです。</summary>
+    internal StringBuilder CurrentAssistantBuffer { get; } = new();
+
     /// <summary>JSONLとして解析できなかった行数です。</summary>
     public int ParseFailures { get; set; }
+
+    /// <summary>蓄積中の assistant デルタを確定ターンとして反映します。</summary>
+    internal void FlushCurrentAssistantTurn()
+    {
+        if (CurrentAssistantBuffer.Length == 0)
+        {
+            return;
+        }
+
+        var text = CurrentAssistantBuffer.ToString();
+        CurrentAssistantBuffer.Clear();
+        CommitAssistantTurn(text);
+    }
+
+    /// <summary>確定した assistant ターン本文を記録します（直前要素と完全一致する重複まとめ行は無視）。</summary>
+    internal void CommitAssistantTurn(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        if (AssistantTurns.Count == 0 || !string.Equals(AssistantTurns[^1], text, StringComparison.Ordinal))
+        {
+            AssistantTurns.Add(text);
+        }
+
+        FinalMessage = text;
+        LastAssistantTurnAfterTools = text;
+    }
 }
 
 /// <summary>Cursor JSONLを表示可能な進捗へ正規化します。</summary>
@@ -36,7 +85,7 @@ public static class CursorEventFormatter
                 "system" when subtype == "init" => [
                     (ProgressKind.Start, "開始", "実装委譲を開始しました", GetString(root, "model") ?? "不明なモデル", false)],
                 "thinking" => [],
-                "tool_call" => ParseToolCall(root, subtype, verboseEvents),
+                "tool_call" => HandleToolCall(root, subtype, state, verboseEvents),
                 "assistant" => ParseAssistant(root, state),
                 "result" => ParseResult(root, subtype, state),
                 _ when verboseEvents => [
@@ -94,15 +143,48 @@ public static class CursorEventFormatter
             return [(ProgressKind.Tool, "ツール", "ツール呼出し", null, false)];
         }
 
+        string? toolName = null;
+        JsonElement arguments = default;
         var property = toolCall.EnumerateObject().FirstOrDefault(item => item.Name.EndsWith("ToolCall", StringComparison.Ordinal));
-        if (property.Equals(default(JsonProperty)))
+        if (!property.Equals(default(JsonProperty)))
+        {
+            toolName = property.Name;
+            arguments = property.Value.TryGetProperty("args", out var value) ? value : default;
+        }
+        else if (toolCall.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object)
+        {
+            toolName = GetString(fn, "name");
+            var rawArgs = GetString(fn, "arguments");
+            if (!string.IsNullOrWhiteSpace(rawArgs))
+            {
+                try
+                {
+                    using var argsDoc = JsonDocument.Parse(rawArgs);
+                    if (argsDoc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        arguments = argsDoc.RootElement.Clone();
+                        if (string.Equals(toolName, "use_tool", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var nestedName = GetString(arguments, "tool_name");
+                            if (!string.IsNullOrWhiteSpace(nestedName))
+                            {
+                                toolName = nestedName;
+                            }
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(toolName))
         {
             return [(ProgressKind.Tool, "ツール", "ツール呼出し", null, false)];
         }
 
-        var toolName = property.Name;
         var lowerName = toolName.ToLowerInvariant();
-        var arguments = property.Value.TryGetProperty("args", out var value) ? value : default;
         var detail = GetDetail(arguments);
         var kind = ProgressKind.Tool;
         var phase = "ツール";
@@ -132,6 +214,22 @@ public static class CursorEventFormatter
         return [(kind, phase, $"{toolName}{completion}", detail, false)];
     }
 
+    private static IReadOnlyList<(ProgressKind, string, string, string?, bool)> HandleToolCall(
+        JsonElement root,
+        string? subtype,
+        CursorRunState state,
+        bool verboseEvents)
+    {
+        if (subtype == "started")
+        {
+            // ツール呼び出し前の途中ナレーションを最終ターン回答と混同しないよう、確定して境界をリセットする。
+            state.FlushCurrentAssistantTurn();
+            state.LastAssistantTurnAfterTools = null;
+        }
+
+        return ParseToolCall(root, subtype, verboseEvents);
+    }
+
     private static IReadOnlyList<(ProgressKind, string, string, string?, bool)> ParseAssistant(JsonElement root, CursorRunState state)
     {
         if (!root.TryGetProperty("message", out var message) || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
@@ -139,16 +237,47 @@ public static class CursorEventFormatter
             return [];
         }
 
-        state.FinalMessage = string.Concat(content.EnumerateArray()
+        var text = string.Concat(content.EnumerateArray()
             .Where(item => item.TryGetProperty("text", out _))
             .Select(item => GetString(item, "text")));
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        var hasTimestamp = root.TryGetProperty("timestamp_ms", out _);
+        if (!hasTimestamp)
+        {
+            // timestamp_ms 無しのまとめ行はターン全体の完全テキスト。
+            state.CurrentAssistantBuffer.Clear();
+            state.CommitAssistantTurn(text);
+            return [];
+        }
+
+        // stream-partial-output では各ターンの末尾まとめ行にも timestamp_ms が付くことがある。
+        if (state.CurrentAssistantBuffer.Length > 0
+            && string.Equals(text, state.CurrentAssistantBuffer.ToString(), StringComparison.Ordinal))
+        {
+            state.FlushCurrentAssistantTurn();
+            return [];
+        }
+
+        state.CurrentAssistantBuffer.Append(text);
+        var current = state.CurrentAssistantBuffer.ToString();
+        state.FinalMessage = current;
+        state.LastAssistantTurnAfterTools = current;
         return [];
     }
 
     private static IReadOnlyList<(ProgressKind, string, string, string?, bool)> ParseResult(JsonElement root, string? subtype, CursorRunState state)
     {
+        state.FlushCurrentAssistantTurn();
+        state.HasResult = true;
+        var isError = root.TryGetProperty("is_error", out var errProp) && errProp.ValueKind == JsonValueKind.True;
+        var successful = subtype == "success" && !isError;
+        state.ResultIsSuccess = successful;
+        state.ResultIsError = !successful;
         state.FinalResult = GetString(root, "result");
-        var successful = subtype == "success";
         var result = string.IsNullOrWhiteSpace(state.FinalResult) ? "Cursorの実行が終了しました。" : state.FinalResult;
         return [(successful ? ProgressKind.Completed : ProgressKind.Failed, successful ? "完了" : "失敗", result!, null, true)];
     }

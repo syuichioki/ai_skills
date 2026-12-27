@@ -491,7 +491,7 @@ command = "keep-me"
         $json = Get-Content -Raw -LiteralPath $dest | ConvertFrom-Json
         ($json.hooks.PreToolUse -is [System.Array]) | Should Be $true
         ($json.hooks.PreToolUse[0].hooks -is [System.Array]) | Should Be $true
-        (@($json.hooks.PreToolUse[0].hooks | ForEach-Object { $_.command }) -contains 'context-mode hook codex pretooluse') | Should Be $true
+        (@($json.hooks.PreToolUse[0].hooks | ForEach-Object { $_.command }) -contains 'context-mode hook --agent codex') | Should Be $true
     }
 }
 
@@ -547,8 +547,7 @@ Describe 'MCP responsibility separation' {
             elseif ($mcpName -eq 'context-mode') {
                 $codexSkill | Should Match '`ctx_batch`'
                 $codexSkill | Should Not Match 'ctx_batch_execute|ctx_execute_file|ctx_fetch_and_index'
-                $cursorSkill | Should Match '`ctx_batch_execute`'
-                $cursorSkill | Should Match '`ctx_execute_file`'
+                $cursorSkill | Should Be $codexSkill
             }
             else {
                 $cursorSkill | Should Be $codexSkill

@@ -7,7 +7,8 @@ description: Use Context7 MCP for up-to-date third-party library and framework d
 
 ## Setup
 
-- For the local npm MCP server distributed by this repository, set `CONTEXT7_API_KEY` in the user environment if using API key authentication, then restart the client.
+- This repository configures Context7 as a Remote HTTP MCP server (`https://mcp.context7.com/mcp`). It works anonymously with default rate limits.
+- For higher rate limits with API key authentication, set `CONTEXT7_API_KEY` in the user environment and pass it via client configuration (for example, `bearer_token_env_var = "CONTEXT7_API_KEY"` in Codex or an `Authorization` / `CONTEXT7_API_KEY` header in HTTP MCP clients), then restart the client.
 - For an existing Context7 OAuth integration, sign in through the client. This setup does not need an API key.
 - Never place the key in the repository, AGENTS, Skill files, templates, logs, or test fixtures.
 

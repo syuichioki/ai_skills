@@ -4,6 +4,16 @@
         DisplayName = 'Codex: modern-web-guidance'
         Tool = 'Codex'
         Optional = $true
+        Prerequisites = @(
+            @{
+                Id = 'node'
+                DisplayName = 'Node.js'
+                CheckCommand = 'node'
+                AlternateCommands = @('npm', 'npx')
+                WingetId = 'OpenJS.NodeJS.LTS'
+                MinVersion = '22.0.0'
+            }
+        )
         Components = @('component.codex.modern-web-guidance')
     }
     Components = @(

@@ -10,7 +10,7 @@ HTML・CSS・ブラウザー API の設計やレビューで、Google Chrome の
 
 ## 前提条件
 
-公式 CLI v1.0.0 の実行には Node.js 22 以上と `npx.cmd` が必要です。初回取得には npm レジストリへの接続が必要です。
+公式 CLI（`@latest`）の実行には Node.js 22 以上と `npx.cmd` が必要です。初回取得には npm レジストリへの接続が必要です。
 
 ## 導入
 

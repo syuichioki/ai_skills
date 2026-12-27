@@ -10,18 +10,20 @@
                 CheckCommand = 'node'
                 AlternateCommands = @('npm', 'npx')
                 WingetId = 'OpenJS.NodeJS.LTS'
+                MinVersion = '24.15.0'
             }
             @{
                 Id = 'context-mode'
                 DisplayName = 'context-mode'
                 CheckCommand = 'context-mode'
                 NpmPackage = 'context-mode'
+                UpgradeOnReinstall = $true
             }
         )
-        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks')
+        LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp')
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.context-mode-skill', 'component.codex.context-mode-guidance')
-            Cursor = @('component.common.cursor-guidance', 'component.cursor.context-mode-skill', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks')
+            Cursor = @('component.common.cursor-guidance', 'component.cursor.context-mode-skill', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp')
             Antigravity = @('component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
         }
         Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context-mode-skill', 'component.cursor.context-mode-skill', 'component.codex.context-mode-guidance', 'component.cursor.context-mode-guidance', 'component.cursor.context-mode-rule', 'component.cursor.context-mode-mcp', 'component.cursor.context-mode-hooks', 'component.codex.context-mode-mcp', 'component.codex.context-mode-hooks', 'component.antigravity.common-guidance', 'component.antigravity.context-mode-skill', 'component.antigravity.context-mode-guidance', 'component.antigravity.context-mode-mcp')
@@ -90,7 +92,7 @@
             Kind = 'TomlTableMerge'
             Source = 'config/mcp/context-mode.codex.toml'
             Destination = '.codex/config.toml'
-            ManagedTables = @('mcp_servers.context-mode', 'mcp_servers.context-mode.env')
+            ManagedTables = @('mcp_servers.context-mode')
         }
         @{
             Id = 'component.codex.context-mode-hooks'
@@ -99,7 +101,7 @@
             Source = 'config/mcp/context-mode.codex.hooks.json'
             Destination = '.codex/hooks.json'
             MergeMode = 'HooksByCommand'
-            ManagedCommandSubstring = 'context-mode hook codex'
+            ManagedCommandSubstring = 'context-mode hook'
         }
         @{
             Id = 'component.antigravity.context-mode-skill'

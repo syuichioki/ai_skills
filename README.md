@@ -2,6 +2,12 @@
 
 CodexからCursor CLIへ実装を委譲するSkillと、その進捗を表示するローカルツール、および Codex / Cursor / Antigravity 向け MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph）を管理します。
 
+### 配布された方の最短手順（3 ステップ）
+
+1. 起動中の AI アプリ（Antigravity / Cursor / Codex）を閉じる（ファイルロック防止のため）
+2. 初回導入は `Manage-Skills.bat`、更新は `Update-AiEnvironment.bat` をダブルクリックで実行する
+3. 最後に画面へ表示された「**最後に手動で行うこと（該当分のみ）**」だけ実施する（表示が無ければ完了）
+
 ## セットアップ
 
 Windows x64、.NET 10 SDK、.NET 10 Windows Desktop Runtimeが必要です（委譲 CLI / WPF ビューア用）。次の同期スクリプトは、C# CLIとWPFビューアをRelease公開してから、カタログ上の**必須パッケージ**（委譲・WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。MCP や任意アドオンを選択的に導入したい場合は後述の `Manage-Skills.ps1` を使用し、`-SkipBootstrap` を付けると前提導入も避けられます。
@@ -68,7 +74,7 @@ WPF視覚確認アドオンは、対話画面では`wpf-polish`の直下にイ�
   -Action Install -SkillId cursor.wpf-polish.visual-check
 ```
 
-Codex向けModern Web Guidanceは、HTML・CSS・ブラウザー API の設計や互換性を調べるための任意スキルです。公式 CLI v1.0.0 の実行には Node.js 22 以上が必要です。CLI を呼び出すシェル内でテレメトリを無効化します。
+Codex向けModern Web Guidanceは、HTML・CSS・ブラウザー API の設計や互換性を調べるための任意スキルです。公式 CLI（`modern-web-guidance@latest`）の実行には Node.js 22 以上が必要です。CLI を呼び出すシェル内でテレメトリを無効化します。
 
 ```powershell
 .\scripts\Manage-Skills.ps1 -Action Install -SkillId codex.modern-web-guidance
@@ -94,9 +100,9 @@ Install／ReInstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`�
 | Package ID | 内容 | 自動導入する前提 |
 |---|---|---|
 | `mcp.serena` | Serena MCP統合（接続設定 + クライアント別方針 + 操作Skill） | `uv`（winget `astral-sh.uv`、失敗時は Astral 公式スクリプト）、`git` |
-| `mcp.context-mode` | Context Mode MCP統合（接続設定 + 操作Skill、hooks はCodex/Cursorのみ） | Node.js LTS（winget）、`npm i -g context-mode` |
-| `mcp.context7` | Context7 MCP統合（接続設定 + クライアント別方針 + 操作Skill） | Node.js LTS（`npx`） |
-| `mcp.codegraph` | CodeGraph MCP統合（接続設定 + クライアント別方針 + 操作Skill、公式 `codegraph install` は対象未指定時のみ優先） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
+| `mcp.context-mode` | Context Mode MCP統合（接続設定 + 操作Skill、v2.2 以降は Cursor フック廃止） | Node.js 24.15.0 以上、`npm i -g context-mode` |
+| `mcp.context7` | Context7 Remote HTTP MCP統合（接続設定 + クライアント別方針 + 操作Skill） | なし（`https://mcp.context7.com/mcp` へ直接接続） |
+| `mcp.codegraph` | CodeGraph MCP統合（接続設定 + クライアント別方針 + 操作Skill、v1.6.7 以降は Codex プロンプトフック対応） | Node.js LTS、`npm i -g @colbymchenry/codegraph` |
 
 ### MCPの利用方針
 
@@ -121,17 +127,39 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 ### Context7 API キー
 
-このリポジトリが配布する Context7 設定は、ローカルの npm 版 MCP を起動します。API キーで認証する場合は、ユーザー環境変数 `CONTEXT7_API_KEY` に設定してからクライアントを再起動してください。キーはリポジトリや設定ファイルに書きません。クライアントに [公式の OAuth 連携](https://context7.com/docs/installation) を設定済みの場合は、クライアントからサインインでき、API キーは不要です。
+このリポジトリが配布する Context7 設定は、公式の Remote HTTP MCP エンドポイント（`https://mcp.context7.com/mcp`）に接続します。既定レート制限の匿名利用は API キー不要です。高レート制限のため API キーで認証する場合は、ユーザー環境変数 `CONTEXT7_API_KEY` に設定したうえで各クライアントの HTTP 認証設定（例: Codex の `bearer_token_env_var = "CONTEXT7_API_KEY"` や HTTP ヘッダー）へ反映し、クライアントを再起動してください。キーはリポジトリや設定ファイルに書きません。クライアントに [公式の OAuth 連携](https://context7.com/docs/installation) を設定済みの場合は、クライアントからサインインでき、API キーは不要です。
 
-### Context Mode（Codex hooks）
+### Context Mode（v2.2 以降・Codex hooks）
 
-Codex では有効化済みの Context Mode プラグインを MCP と hooks の唯一の管理元にします。`%USERPROFILE%\.codex\config.toml` で `[features] hooks = true`（環境により `plugin_hooks` も）を確認してください。Codex 向けパッケージ導入では Skill とガイダンスだけを同期し、standalone の `mcp_servers.context-mode` と `%USERPROFILE%\.codex\hooks.json` は追加しません。Cursor と Antigravity は従来どおりパッケージ管理の standalone 構成を使用します。
+`context-mode` v2.2 以降は **Node.js 24.15.0 以上が必須**です（旧 Node.js では `ctx_doctor` のみの degraded mode で起動します）。公開ツールは `ctx_execute`（単一ファイルは `file` 引数）・`ctx_batch`・`ctx_index`・`ctx_search` 等に統一されています。また、Cursor 用フック（`context-mode hook cursor`）は廃止されたため、Cursor には MCP（`context-mode server`）と Skill / rule のみを同期します。
 
-### 導入後の確認
+Codex では有効化済みの Context Mode プラグインを MCP と hooks の管理元にします。`%USERPROFILE%\.codex\config.toml` で `[features] hooks = true`（環境により `plugin_hooks` も）を確認してください。Codex 向けパッケージ導入では Skill とガイダンスだけを同期します。standalone で運用する場合は `context-mode server --agent codex` と `context-mode hook --agent codex`（`config/mcp/context-mode.codex.*`）を使用します。
+
+### 導入後の確認・一括更新・自動整備
+
+`Manage-Skills.ps1` の `Install` / `Reinstall` には以下の自動整備が組み込まれています（`-WhatIf` では計画表示のみ、`-NonInteractive` では UAC 昇格ポップアップを抑止します）。
+
+- **Node.js バージョン検証・昇格**: `context-mode`（`>= 24.15.0`）、`codegraph` / `modern-web-guidance`（`>= 22.0.0`）の不足バージョンを検出し、`nvm`（導入・切替）または `winget` で自動更新
+- **Reinstall 時の CLI 最新化**: `context-mode`、`@colbymchenry/codegraph`、`uv`（＋ `serena-agent`）を自動更新（稼働中プロセスによるファイルロック時は強制終了せず警告として残件表示）
+- **旧 Cursor フック自動除去**: `mcp.context-mode` 導入・再導入時に `.cursor/hooks.json` から廃止済みの `context-mode hook cursor` を自動削除
+- **Codex CodeGraph フック自動追加**: `mcp.codegraph` 導入・再導入時に `.codex/hooks.json` へ `codegraph.cmd prompt-hook`（`UserPromptSubmit`）を冪等に追加（初回のみ Codex 内で `/hooks` 承認が必要）
+- **Cursor GitHub PAT 自動保護**: `.cursor/mcp.json` に平文の GitHub PAT が含まれる場合、値を表示せずユーザー環境変数 `GITHUB_PERSONAL_ACCESS_TOKEN` へ退避して `${env:GITHUB_PERSONAL_ACCESS_TOKEN}` 参照へ書き換え
+- **Context Mode Codex セットアップ連携**: 実プロファイルかつ Node.js `>= 24.15.0` のとき、`context-mode setup --yes --agents codex` を実行して接続・フックを検証
+
+他の PC への展開や日常の一括更新には、ルートの **`Update-AiEnvironment.bat`**（または `scripts\Update-AiEnvironment.ps1`）を実行できます。Node.js 24 確認、CLI / MCP / Skill 一括更新、導入済みパッケージ自動再同期、CodeGraph 索引同期、ヘルスチェックまでを 1 コマンドで行います。
+
+```powershell
+# ドライラン確認
+& 'C:\pg\ai_skills\scripts\Update-AiEnvironment.ps1' -WhatIf
+
+# 実行（バッチからも実行可）
+& 'C:\pg\ai_skills\Update-AiEnvironment.bat'
+```
 
 1. Codex / Cursor / Antigravity を再起動する
 2. Cursor または Antigravity の MCP 管理画面で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認する
-3. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
+3. Codex で新しいフックを追加した場合は `/hooks` で承認する
+4. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
 
 ### Browser Reader（任意導入・実ブラウザ読取 / DOM 調査）
 
@@ -203,6 +231,10 @@ CLIはCodex Appの統合端末へ簡潔な進捗をstdoutで出力し、同時�
 ## 開発と検証
 
 ```powershell
+# 全テスト（pwsh Pester / PS 5.1 Pester / dotnet test / BrowserReader node --test）を一括実行
+& 'C:\pg\ai_skills\scripts\Invoke-AllTests.ps1'
+
+# 個別実行
 dotnet build .\tools\AiRunner\AiRunner.sln
 dotnet test .\tools\AiRunner\AiRunner.sln --no-build
 Invoke-Pester .\.codex\skills\delegate-to-cursor\tests

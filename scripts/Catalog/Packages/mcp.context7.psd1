@@ -3,15 +3,7 @@
         Id = 'mcp.context7'
         DisplayName = 'MCP: Context7'
         Tool = 'MCP'
-        Prerequisites = @(
-            @{
-                Id = 'node'
-                DisplayName = 'Node.js'
-                CheckCommand = 'node'
-                AlternateCommands = @('npm', 'npx')
-                WingetId = 'OpenJS.NodeJS.LTS'
-            }
-        )
+        Prerequisites = @()
         LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.context7-skill', 'component.cursor.context7-skill', 'component.codex.context7-guidance', 'component.cursor.context7-guidance', 'component.cursor.context7-rule', 'component.cursor.context7-mcp', 'component.codex.context7-mcp')
         TargetComponents = @{
             Codex = @('component.common.codex-guidance', 'component.codex.context7-skill', 'component.codex.context7-guidance', 'component.codex.context7-mcp')

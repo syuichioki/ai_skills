@@ -15,8 +15,9 @@ CodeGraph（@colbymchenry/codegraph）は、コードベースをローカルの
 代表的な使い方:
 
 - リポジトリで `codegraph init` により索引を作る
-- 大きな編集後は `codegraph sync`
+- 大きな編集後は `codegraph sync`（バージョンアップ後は `codegraph index` で再索引を推奨）
 - エージェントは主に `codegraph_explore` で質問し、関連シンボルのソースと呼び出し経路、影響範囲をまとめて得る
+- CodeGraph v1.6.7 以降は Codex CLI 向けの `UserPromptSubmit` フック（`codegraph.cmd prompt-hook`）にも対応（追加後は Codex 内で `/hooks` 承認が必要）
 
 AST ベースの解析により、grep では追いづらい関係も含めて構造理解を助けます。外部ライブラリの公式ドキュメント取得（Context7）や、巨大ログ要約（Context Mode）の代替ではありません。
 

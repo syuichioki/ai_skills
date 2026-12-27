@@ -4,13 +4,13 @@
   "permissions": {
     "allow": [
       "read_file(*)",
+      "read_url(*)",
       "mcp(*)"
     ],
     "deny": [
       "write_file(*)",
       "command(*)",
       "unsandboxed(*)",
-      "read_url(*)",
       "execute_url(*)",
       "download_url(*)"
     ]

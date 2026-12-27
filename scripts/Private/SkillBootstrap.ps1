@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 function Update-SessionPathFromRegistry {
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -108,13 +108,258 @@ function Invoke-NpmGlobalInstall {
     Update-SessionPathFromRegistry
 }
 
+function Get-SkillCommandVersion {
+    param([Parameter(Mandatory)][string]$CommandName)
+    if (-not (Test-SkillCommandAvailable -CommandName $CommandName)) {
+        return $null
+    }
+    try {
+        $raw = switch ($CommandName.ToLowerInvariant()) {
+            'node' { (& node -v 2>$null) -join ' ' }
+            'uv' { (& uv --version 2>$null) -join ' ' }
+            'codegraph' { (& codegraph --version 2>$null) -join ' ' }
+            default { (& $CommandName --version 2>$null) -join ' ' }
+        }
+        $match = [regex]::Match([string]$raw, '(\d+)\.(\d+)(?:\.(\d+))?')
+        if (-not $match.Success) { return $null }
+        $patch = if ($match.Groups[3].Success) { [int]$match.Groups[3].Value } else { 0 }
+        return [version]::new([int]$match.Groups[1].Value, [int]$match.Groups[2].Value, $patch)
+    }
+    catch {
+        return $null
+    }
+}
+
+function Get-PrerequisiteProperty {
+    param(
+        [Parameter(Mandatory)]$Prerequisite,
+        [Parameter(Mandatory)][string]$Name
+    )
+    if ($Prerequisite -is [hashtable]) {
+        if ($Prerequisite.ContainsKey($Name)) { return $Prerequisite[$Name] }
+        return $null
+    }
+    if ($Prerequisite.PSObject.Properties.Name -contains $Name) {
+        return $Prerequisite.$Name
+    }
+    return $null
+}
+
+function Copy-PrerequisiteHashtable {
+    param([Parameter(Mandatory)]$Prerequisite)
+    $copy = @{}
+    if ($Prerequisite -is [hashtable]) {
+        foreach ($key in $Prerequisite.Keys) { $copy[$key] = $Prerequisite[$key] }
+    }
+    else {
+        foreach ($prop in $Prerequisite.PSObject.Properties) { $copy[$prop.Name] = $prop.Value }
+    }
+    return $copy
+}
+
+function ConvertTo-SkillVersionOrNull {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [version]) { return $Value }
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    $match = [regex]::Match($text, '(\d+)\.(\d+)(?:\.(\d+))?')
+    if (-not $match.Success) { return $null }
+    $patch = if ($match.Groups[3].Success) { [int]$match.Groups[3].Value } else { 0 }
+    return [version]::new([int]$match.Groups[1].Value, [int]$match.Groups[2].Value, $patch)
+}
+
+function Invoke-WingetUpgradeOrInstallPackage {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$WingetId,
+        [Parameter(Mandatory)][string]$DisplayName
+    )
+
+    if (-not (Test-SkillCommandAvailable -CommandName 'winget')) {
+        throw "winget is not available while upgrading '$DisplayName'. $(Get-WingetAppInstallerHelp)"
+    }
+
+    $args = @(
+        'upgrade',
+        '--id', $WingetId,
+        '-e',
+        '--accept-package-agreements',
+        '--accept-source-agreements'
+    )
+    $commandText = "winget $($args -join ' ')"
+    if (-not $PSCmdlet.ShouldProcess($WingetId, "Upgrade prerequisite '$DisplayName' via winget")) {
+        Write-Host "WhatIf: $commandText"
+        return
+    }
+
+    Write-Host "Upgrading prerequisite '$DisplayName' via winget ($WingetId)..."
+    & winget @args
+    $exitCode = $LASTEXITCODE
+    # -1978335189: already up to date / no applicable upgrade found
+    if ($exitCode -eq 0 -or $exitCode -eq -1978335189) {
+        Update-SessionPathFromRegistry
+        return
+    }
+    Invoke-WingetInstallPackage -WingetId $WingetId -DisplayName $DisplayName
+}
+
+function Test-IsProcessElevated {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Invoke-NvmNodeUpgrade {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][version]$MinVersion,
+        [switch]$NonInteractive,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    if (-not (Test-SkillCommandAvailable -CommandName 'nvm')) {
+        return $false
+    }
+
+    $targetMajor = $MinVersion.Major
+    $findInstalled = {
+        $listLines = @(& nvm list 2>$null)
+        $versions = @()
+        foreach ($line in $listLines) {
+            if ([string]$line -match '(\d+)\.(\d+)\.(\d+)') {
+                $ver = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+                if ($ver -ge $MinVersion) { $versions += $ver }
+            }
+        }
+        return @($versions | Sort-Object -Descending)
+    }
+
+    $candidates = @(& $findInstalled)
+    if ($candidates.Count -eq 0) {
+        if (-not $PSCmdlet.ShouldProcess("Node.js $targetMajor", "Install Node.js $targetMajor via nvm")) {
+            Write-Host "WhatIf: nvm install $targetMajor"
+            return $true
+        }
+        Write-Host "Installing Node.js $targetMajor via nvm..."
+        & nvm install $targetMajor
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "nvm install $targetMajor failed with exit code $LASTEXITCODE." -ForegroundColor Yellow
+            return $false
+        }
+        $candidates = @(& $findInstalled)
+        if ($candidates.Count -eq 0) {
+            Write-Host "Installed Node.js via nvm, but no version >= $MinVersion was found." -ForegroundColor Yellow
+            return $false
+        }
+    }
+
+    $selected = $candidates[0].ToString()
+    if (-not $PSCmdlet.ShouldProcess("Node.js $selected", "Switch active Node.js version via nvm")) {
+        Write-Host "WhatIf: nvm use $selected"
+        return $true
+    }
+
+    # nvm-windows の nvm use は非昇格シェルで内部 UAC 昇格待ちになって停止するため、
+    # 非インタラクティブ実行時は事前に権限を判定し、未昇格なら即座に手動コマンドを案内して継続する。
+    $isElevated = Test-IsProcessElevated
+    if (-not $isElevated -and $NonInteractive) {
+        $msg = "Node.js $selected は導入済みですが切替に管理者権限が必要です。管理者 PowerShell で nvm use $selected を実行する"
+        Write-Host $msg -ForegroundColor Yellow
+        if ($null -ne $Notices) { $Notices.Add($msg) }
+        return $false
+    }
+
+    if ($isElevated) {
+        Write-Host "Switching Node.js to $selected via nvm..."
+        & nvm use $selected 2>&1 | Out-Null
+        Update-SessionPathFromRegistry
+        $currentVer = Get-SkillCommandVersion -CommandName 'node'
+        if ($null -ne $currentVer -and $currentVer -ge $MinVersion) {
+            return $true
+        }
+    }
+    else {
+        Write-Host "Requesting administrator elevation for: nvm use $selected" -ForegroundColor Yellow
+        try {
+            Start-Process -FilePath 'nvm' -ArgumentList @('use', $selected) -Verb RunAs -Wait
+            Update-SessionPathFromRegistry
+            $currentVer = Get-SkillCommandVersion -CommandName 'node'
+            if ($null -ne $currentVer -and $currentVer -ge $MinVersion) {
+                return $true
+            }
+        }
+        catch {
+            Write-Host ("Elevated nvm use failed: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
+    $fallbackMsg = "Node.js がまだ $MinVersion 未満です。管理者 PowerShell で nvm use $selected を実行する"
+    Write-Host $fallbackMsg -ForegroundColor Yellow
+    if ($null -ne $Notices) { $Notices.Add($fallbackMsg) }
+    return $false
+}
+
+function Invoke-UvSelfUpgrade {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    if (-not (Test-SkillCommandAvailable -CommandName 'uv')) {
+        return
+    }
+
+    if (-not $PSCmdlet.ShouldProcess('uv', 'Upgrade uv and serena-agent tool')) {
+        Write-Host 'WhatIf: uv self update'
+        Write-Host 'WhatIf: uv tool upgrade serena-agent'
+        return
+    }
+
+    Write-Host 'Updating uv (uv self update)...'
+    $uvOutput = (& uv self update 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        $isLocked = ($uvOutput -match 'being used by another process|Access is denied|プロセスはファイルにアクセスできません')
+        $msg = if ($isLocked) {
+            'AI アプリが uv/uvx を使用中のため uv self update を保留しました。アプリを閉じて Update-AiEnvironment.bat（または uv self update）を再実行する'
+        }
+        else {
+            "uv self update が終了コード $LASTEXITCODE で完了しませんでした。AI アプリを閉じて uv self update を再実行する"
+        }
+        Write-Host $msg -ForegroundColor Yellow
+        if ($null -ne $Notices) { $Notices.Add($msg) }
+    }
+    else {
+        Write-Host 'uv updated successfully.'
+    }
+
+    $toolList = (& uv tool list 2>&1 | Out-String)
+    if ($toolList -match '(?m)^serena-agent\b') {
+        Write-Host 'Updating serena-agent (uv tool upgrade serena-agent)...'
+        $toolOutput = (& uv tool upgrade serena-agent 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            $msg = "uv tool upgrade serena-agent が終了コード $LASTEXITCODE で完了しませんでした。AI アプリを閉じて再実行する"
+            Write-Host $msg -ForegroundColor Yellow
+            if ($null -ne $Notices) { $Notices.Add($msg) }
+        }
+        else {
+            Write-Host 'serena-agent updated successfully.'
+        }
+    }
+}
+
 function Get-SelectedPackagePrerequisites {
     param(
         [Parameter(Mandatory)][string[]]$PackageIds,
         [Parameter(Mandatory)]$Catalog
     )
 
-    $seen = @{}
+    $merged = [ordered]@{}
     foreach ($packageId in $PackageIds) {
         if (-not $Catalog.PackageById.ContainsKey($packageId)) {
             throw "Unknown Skill ID: $packageId"
@@ -130,11 +375,31 @@ function Get-SelectedPackagePrerequisites {
 
         foreach ($prereq in $prereqList) {
             if ($null -eq $prereq) { continue }
-            $id = [string]$prereq.Id
-            if ([string]::IsNullOrWhiteSpace($id) -or $seen.ContainsKey($id)) { continue }
-            $seen[$id] = $true
-            Write-Output $prereq
+            $id = [string](Get-PrerequisiteProperty -Prerequisite $prereq -Name 'Id')
+            if ([string]::IsNullOrWhiteSpace($id)) { continue }
+            if (-not $merged.Contains($id)) {
+                $merged[$id] = Copy-PrerequisiteHashtable -Prerequisite $prereq
+                continue
+            }
+
+            $existing = $merged[$id]
+            $existingMin = ConvertTo-SkillVersionOrNull (Get-PrerequisiteProperty -Prerequisite $existing -Name 'MinVersion')
+            $incomingMin = ConvertTo-SkillVersionOrNull (Get-PrerequisiteProperty -Prerequisite $prereq -Name 'MinVersion')
+            if ($null -ne $incomingMin -and ($null -eq $existingMin -or $incomingMin -gt $existingMin)) {
+                $existing['MinVersion'] = $incomingMin.ToString()
+            }
+            if ([bool](Get-PrerequisiteProperty -Prerequisite $prereq -Name 'UpgradeOnReinstall')) {
+                $existing['UpgradeOnReinstall'] = $true
+            }
+            $incomingSelf = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'SelfUpgrade'
+            if (-not [string]::IsNullOrWhiteSpace([string]$incomingSelf) -and [string]::IsNullOrWhiteSpace([string](Get-PrerequisiteProperty -Prerequisite $existing -Name 'SelfUpgrade'))) {
+                $existing['SelfUpgrade'] = [string]$incomingSelf
+            }
         }
+    }
+
+    foreach ($value in $merged.Values) {
+        Write-Output $value
     }
 }
 
@@ -142,7 +407,9 @@ function Get-PrerequisiteInstallPlan {
     param(
         [AllowNull()]
         [AllowEmptyCollection()]
-        [object]$Prerequisites
+        [object]$Prerequisites,
+        [ValidateSet('Install', 'Reinstall')]
+        [string]$Action = 'Install'
     )
 
     $items = @()
@@ -159,10 +426,9 @@ function Get-PrerequisiteInstallPlan {
         if (-not $hasCheck) { continue }
 
         $checkCommands = @($prereq.CheckCommand)
-        $hasAlt = ($prereq -is [hashtable] -and $prereq.ContainsKey('AlternateCommands') -and $null -ne $prereq.AlternateCommands) -or
-            (($prereq.PSObject.Properties.Name -contains 'AlternateCommands') -and $null -ne $prereq.AlternateCommands)
-        if ($hasAlt) {
-            $checkCommands += @($prereq.AlternateCommands)
+        $altCommands = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'AlternateCommands'
+        if ($null -ne $altCommands) {
+            $checkCommands += @($altCommands)
         }
 
         $available = $false
@@ -172,27 +438,52 @@ function Get-PrerequisiteInstallPlan {
                 break
             }
         }
-        if ($available) { continue }
+
+        $npmPackage = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'NpmPackage'
+        $wingetId = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'WingetId'
+        $fallback = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'Fallback'
+        $minVersion = ConvertTo-SkillVersionOrNull (Get-PrerequisiteProperty -Prerequisite $prereq -Name 'MinVersion')
+        $upgradeOnReinstall = [bool](Get-PrerequisiteProperty -Prerequisite $prereq -Name 'UpgradeOnReinstall')
+        $selfUpgrade = [string](Get-PrerequisiteProperty -Prerequisite $prereq -Name 'SelfUpgrade')
+        $rawDisplay = Get-PrerequisiteProperty -Prerequisite $prereq -Name 'DisplayName'
+        $displayName = if ($null -ne $rawDisplay) { [string]$rawDisplay } else { [string]$prereq.Id }
+
+        $reason = $null
+        $currentVersion = $null
+        if (-not $available) {
+            $reason = 'Missing'
+        }
+        elseif ($null -ne $minVersion) {
+            $currentVersion = Get-SkillCommandVersion -CommandName ([string]$prereq.CheckCommand)
+            if ($null -ne $currentVersion -and $currentVersion -lt $minVersion) {
+                $reason = 'Outdated'
+            }
+        }
+
+        if ($null -eq $reason -and $Action -eq 'Reinstall' -and $upgradeOnReinstall) {
+            $reason = 'Upgrade'
+        }
+
+        if ($null -eq $reason) { continue }
 
         $method = 'Unknown'
-        $npmPackage = $null
-        $wingetId = $null
-        $fallback = $null
-        $displayName = [string]$prereq.Id
-        if ($prereq -is [hashtable]) {
-            if ($prereq.ContainsKey('NpmPackage')) { $npmPackage = $prereq.NpmPackage }
-            if ($prereq.ContainsKey('WingetId')) { $wingetId = $prereq.WingetId }
-            if ($prereq.ContainsKey('Fallback')) { $fallback = $prereq.Fallback }
-            if ($prereq.ContainsKey('DisplayName')) { $displayName = [string]$prereq.DisplayName }
+        if ($reason -eq 'Outdated' -and [string]$prereq.Id -eq 'node' -and $null -ne $minVersion) {
+            if (Test-SkillCommandAvailable -CommandName 'nvm') {
+                $method = "nvm install $($minVersion.Major) && nvm use $($minVersion.Major)"
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace([string]$wingetId)) {
+                $method = "winget upgrade --id $wingetId"
+            }
         }
-        else {
-            if ($prereq.PSObject.Properties.Name -contains 'NpmPackage') { $npmPackage = $prereq.NpmPackage }
-            if ($prereq.PSObject.Properties.Name -contains 'WingetId') { $wingetId = $prereq.WingetId }
-            if ($prereq.PSObject.Properties.Name -contains 'Fallback') { $fallback = $prereq.Fallback }
-            if ($prereq.PSObject.Properties.Name -contains 'DisplayName') { $displayName = [string]$prereq.DisplayName }
+        elseif ($reason -eq 'Upgrade') {
+            if (-not [string]::IsNullOrWhiteSpace([string]$npmPackage)) {
+                $method = "npm install -g $npmPackage@latest"
+            }
+            elseif ($selfUpgrade -eq 'UvSelfUpdate') {
+                $method = 'uv self update'
+            }
         }
-
-        if (-not [string]::IsNullOrWhiteSpace([string]$npmPackage)) {
+        elseif (-not [string]::IsNullOrWhiteSpace([string]$npmPackage)) {
             $method = "npm install -g $npmPackage"
         }
         elseif (-not [string]::IsNullOrWhiteSpace([string]$wingetId)) {
@@ -208,6 +499,9 @@ function Get-PrerequisiteInstallPlan {
         Write-Output ([pscustomobject]@{
                 Id = $prereq.Id
                 DisplayName = $displayName
+                Reason = $reason
+                CurrentVersion = $currentVersion
+                MinVersion = $minVersion
                 Method = $method
                 Prerequisite = $prereq
             })
@@ -217,7 +511,11 @@ function Get-PrerequisiteInstallPlan {
 function Ensure-SkillPrerequisite {
     [CmdletBinding(SupportsShouldProcess)]
     param(
-        [Parameter(Mandatory)]$Prerequisite
+        [Parameter(Mandatory)]$Prerequisite,
+        [ValidateSet('Install', 'Reinstall')]
+        [string]$Action = 'Install',
+        [switch]$NonInteractive,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
     )
 
     if (-not ($Prerequisite -is [hashtable])) {
@@ -230,9 +528,48 @@ function Ensure-SkillPrerequisite {
         $checkCommands += @($Prerequisite.AlternateCommands)
     }
 
+    $availableCmd = $null
     foreach ($cmd in $checkCommands) {
         if (Test-SkillCommandAvailable -CommandName $cmd) {
-            Write-Host "Prerequisite OK: $displayName ($cmd)"
+            $availableCmd = $cmd
+            break
+        }
+    }
+
+    $minVersion = ConvertTo-SkillVersionOrNull (Get-PrerequisiteProperty -Prerequisite $Prerequisite -Name 'MinVersion')
+    $upgradeOnReinstall = [bool](Get-PrerequisiteProperty -Prerequisite $Prerequisite -Name 'UpgradeOnReinstall')
+    $selfUpgrade = [string](Get-PrerequisiteProperty -Prerequisite $Prerequisite -Name 'SelfUpgrade')
+
+    if ($null -ne $availableCmd) {
+        $currentVersion = if ($null -ne $minVersion) { Get-SkillCommandVersion -CommandName ([string]$Prerequisite.CheckCommand) } else { $null }
+        if ($null -ne $minVersion -and $null -ne $currentVersion -and $currentVersion -lt $minVersion) {
+            if ([string]$Prerequisite.Id -eq 'node') {
+                $nvmOk = $false
+                if (Test-SkillCommandAvailable -CommandName 'nvm') {
+                    $nvmOk = Invoke-NvmNodeUpgrade -MinVersion $minVersion -NonInteractive:$NonInteractive -Notices $Notices
+                }
+                if (-not $nvmOk -and -not (Test-SkillCommandAvailable -CommandName 'nvm') -and $Prerequisite.ContainsKey('WingetId') -and $Prerequisite.WingetId) {
+                    Invoke-WingetUpgradeOrInstallPackage -WingetId $Prerequisite.WingetId -DisplayName $displayName
+                }
+                return
+            }
+            elseif ($Prerequisite.ContainsKey('WingetId') -and $Prerequisite.WingetId) {
+                Invoke-WingetUpgradeOrInstallPackage -WingetId $Prerequisite.WingetId -DisplayName $displayName
+                return
+            }
+        }
+        elseif ($Action -eq 'Reinstall' -and $upgradeOnReinstall) {
+            if ($Prerequisite.ContainsKey('NpmPackage') -and -not [string]::IsNullOrWhiteSpace([string]$Prerequisite.NpmPackage)) {
+                Invoke-NpmGlobalInstall -PackageName "$($Prerequisite.NpmPackage)@latest" -DisplayName $displayName
+                return
+            }
+            elseif ($selfUpgrade -eq 'UvSelfUpdate') {
+                Invoke-UvSelfUpgrade -Notices $Notices
+                return
+            }
+        }
+        else {
+            Write-Host "Prerequisite OK: $displayName ($availableCmd)"
             return
         }
     }
@@ -245,7 +582,7 @@ function Ensure-SkillPrerequisite {
                 CheckCommand = 'node'
                 AlternateCommands = @('npm', 'npx')
                 WingetId = 'OpenJS.NodeJS.LTS'
-            }
+            } -NonInteractive:$NonInteractive -Notices $Notices
         }
         Invoke-NpmGlobalInstall -PackageName $Prerequisite.NpmPackage -DisplayName $displayName
     }
@@ -289,7 +626,11 @@ function Ensure-SkillPrerequisites {
     param(
         [Parameter(Mandatory)][string[]]$PackageIds,
         [Parameter(Mandatory)]$Catalog,
-        [switch]$SkipBootstrap
+        [ValidateSet('Install', 'Reinstall')]
+        [string]$Action = 'Install',
+        [switch]$SkipBootstrap,
+        [switch]$NonInteractive,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
     )
 
     $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds $PackageIds -Catalog $Catalog)
@@ -297,20 +638,40 @@ function Ensure-SkillPrerequisites {
         return
     }
 
-    $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs)
+    $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs -Action $Action)
     if ($plan.Count -eq 0) {
         Write-Host 'All package prerequisites are already available.'
         return
     }
 
-    Write-Host 'Missing prerequisites:' -ForegroundColor Yellow
-    foreach ($item in $plan) {
-        Write-Host ("  {0}: {1}" -f $item.DisplayName, $item.Method) -ForegroundColor Yellow
+    $missing = @($plan | Where-Object { $_.Reason -eq 'Missing' })
+    $updates = @($plan | Where-Object { $_.Reason -ne 'Missing' })
+
+    if ($missing.Count -gt 0) {
+        Write-Host 'Missing prerequisites:' -ForegroundColor Yellow
+        foreach ($item in $missing) {
+            Write-Host ("  {0}: {1}" -f $item.DisplayName, $item.Method) -ForegroundColor Yellow
+        }
+    }
+    if ($updates.Count -gt 0) {
+        Write-Host 'Prerequisite updates:' -ForegroundColor Yellow
+        foreach ($item in $updates) {
+            $verNote = if ($null -ne $item.CurrentVersion -and $null -ne $item.MinVersion) { " ($($item.CurrentVersion) -> >= $($item.MinVersion))" } else { '' }
+            Write-Host ("  {0}{1}: {2}" -f $item.DisplayName, $verNote, $item.Method) -ForegroundColor Yellow
+        }
     }
 
     if ($SkipBootstrap) {
-        $names = @($plan | ForEach-Object { $_.DisplayName })
-        throw "Missing prerequisites and -SkipBootstrap was specified: $($names -join ', ')"
+        if ($missing.Count -gt 0) {
+            $names = @($missing | ForEach-Object { $_.DisplayName })
+            throw "Missing prerequisites and -SkipBootstrap was specified: $($names -join ', ')"
+        }
+        foreach ($item in $updates) {
+            $msg = "Skipped prerequisite update (-SkipBootstrap): $($item.DisplayName) -> $($item.Method)"
+            Write-Host $msg -ForegroundColor Yellow
+            if ($null -ne $Notices) { $Notices.Add($msg) }
+        }
+        return
     }
 
     $ordered = @($plan | Sort-Object {
@@ -321,6 +682,6 @@ function Ensure-SkillPrerequisites {
         })
 
     foreach ($item in $ordered) {
-        Ensure-SkillPrerequisite -Prerequisite $item.Prerequisite
+        Ensure-SkillPrerequisite -Prerequisite $item.Prerequisite -Action $Action -NonInteractive:$NonInteractive -Notices $Notices
     }
 }

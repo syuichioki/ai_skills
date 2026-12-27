@@ -11,6 +11,8 @@
                 AlternateCommands = @('uvx')
                 WingetId = 'astral-sh.uv'
                 Fallback = 'AstralUvScript'
+                UpgradeOnReinstall = $true
+                SelfUpgrade = 'UvSelfUpdate'
             }
             @{
                 Id = 'git'

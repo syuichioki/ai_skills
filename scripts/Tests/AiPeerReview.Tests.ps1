@@ -139,6 +139,20 @@ elseif ($name -eq 'codex') {
     $diff = $payload
 }
 else {
+    if ($args -contains '--help') {
+        if ($env:AI_PEER_REVIEW_CURSOR_HELP_MODE -eq 'stock') {
+            Write-Output 'Usage: cursor-agent [options] [prompt]'
+            Write-Output '  --print  Print response and exit'
+            Write-Output '  --mode <mode>  Execution mode'
+            Write-Output '  --approve-mcps  Auto-approve MCP servers'
+        }
+        else {
+            Write-Output 'Usage: grok [OPTIONS] [PROMPT]'
+            Write-Output '  --allow <RULE>  Permission allow rule'
+            Write-Output '  --deny <RULE>   Permission deny rule'
+        }
+        exit 0
+    }
     $addDirIndex = [Array]::IndexOf($args, '--add-dir')
     if ($addDirIndex -lt 0) { throw 'Missing Cursor --add-dir argument' }
     $inputDir = $args[$addDirIndex + 1]
@@ -163,6 +177,13 @@ $finding = @{ summary = $name; findings = @(@{ path = 'tracked.txt'; line = 1; t
 $findingJson = $finding | ConvertTo-Json -Depth 5 -Compress
 switch ($name) {
     'codex' {
+        $execIndex = [Array]::IndexOf($args, 'exec')
+        if ($execIndex -lt 0) { throw 'Missing Codex exec subcommand' }
+        $webSearchIndex = [Array]::IndexOf($args, '--web-search')
+        if ($webSearchIndex -le $execIndex -or $webSearchIndex -ge $args.Length - 1 -or $args[$webSearchIndex + 1] -ne 'live') {
+            throw 'Codex review must pass exec --web-search live to enable live web search'
+        }
+        if ($args -contains '--search') { throw 'Codex review must not rely on root --search flag for exec' }
         if ($args -notcontains 'read-only') { throw 'Missing Codex read-only sandbox' }
         if ($args -contains 'mcp_servers={}') { throw 'Codex must keep MCP servers enabled during read-only review' }
         if ($args -notcontains '--json') { throw 'Missing Codex --json stream flag' }
@@ -177,7 +198,35 @@ switch ($name) {
     }
     'cursor-agent' {
         if ($args -notcontains 'ask') { throw 'Missing Cursor Ask mode' }
-        if ($args -notcontains '--approve-mcps') { throw 'Missing Cursor --approve-mcps flag' }
+        if ($args -notcontains '--approve-mcps') { throw 'Cursor review must pass --approve-mcps to enable MCP tools' }
+        $allowRules = @()
+        for ($i = 0; $i -lt $args.Length - 1; $i++) {
+            if ($args[$i] -eq '--allow') { $allowRules += $args[$i + 1] }
+        }
+        $denyRules = @()
+        for ($i = 0; $i -lt $args.Length - 1; $i++) {
+            if ($args[$i] -eq '--deny') { $denyRules += $args[$i + 1] }
+        }
+        if ($env:AI_PEER_REVIEW_CURSOR_HELP_MODE -eq 'stock') {
+            if ($args -contains '--allow' -or $args -contains '--deny') {
+                throw 'Stock Cursor CLI must not receive unsupported --allow/--deny flags'
+            }
+        }
+        else {
+            foreach ($requiredAllow in @('*__*', 'Fetch(*)', 'WebFetch(*)', 'WebSearch(*)')) {
+                if ($allowRules -notcontains $requiredAllow) {
+                    throw "Cursor review is missing required allow rule: $requiredAllow"
+                }
+            }
+            foreach ($requiredDeny in @('*__write_*', '*__replace_*', '*__*_write', '*__send_*', 'context-mode__ctx_purge')) {
+                if ($denyRules -notcontains $requiredDeny) {
+                    throw "Cursor review is missing required MCP deny rule: $requiredDeny"
+                }
+            }
+        }
+        $promptArg = [string]$args[-1]
+        if ($promptArg.Contains('invoke any MCP tools')) { throw 'Cursor review prompt must not forbid MCP tools' }
+        if (-not $promptArg.Contains('read-only MCP tools')) { throw 'Cursor review prompt must permit read-only MCP tools' }
         if ($args -notcontains 'stream-json') { throw 'Missing Cursor stream-json output format' }
         $wsIndex = [Array]::IndexOf($args, '--workspace')
         if ($wsIndex -lt 0 -or -not [string]::Equals([IO.Path]::GetFullPath($args[$wsIndex + 1]), $expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -206,11 +255,15 @@ switch ($name) {
         if ($settingsIndex -lt 0 -or $args -notcontains '--input-format') { throw 'Missing Antigravity session options' }
         $settings = Get-Content -LiteralPath $args[($settingsIndex + 1)] -Raw | ConvertFrom-Json
         if ($settings.permissions.allow -notcontains 'read_file(*)' -or
+            $settings.permissions.allow -notcontains 'read_url(*)' -or
             $settings.permissions.allow -notcontains 'mcp(*)' -or
             $settings.permissions.deny -contains 'mcp(*)' -or
+            $settings.permissions.deny -contains 'read_url(*)' -or
+            $settings.permissions.deny -notcontains 'execute_url(*)' -or
+            $settings.permissions.deny -notcontains 'download_url(*)' -or
             $settings.permissions.deny -notcontains 'write_file(*)' -or
             $settings.permissions.deny -notcontains 'command(*)') {
-            throw 'Missing Antigravity read-only permission limits or MCP allow rule'
+            throw 'Missing Antigravity read-only permission limits, read_url allow rule, or MCP allow rule'
         }
         @{ event = 'init'; init = @{ tools = @('read_file', 'run_command'); cwd = $cwd } } | ConvertTo-Json -Depth 5 -Compress
         @{ event = 'step_update'; step_update = @{ step_type = 'tool'; tool_name = 'read_file'; state = 'ACTIVE' } } | ConvertTo-Json -Depth 5 -Compress
@@ -260,6 +313,14 @@ switch ($name) {
             }
             $env:AI_PEER_REVIEW_CHECK_SCOPE = 'tracked'
             [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Cursor')
+            $oldHelpMode = $env:AI_PEER_REVIEW_CURSOR_HELP_MODE
+            try {
+                $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = 'stock'
+                $stockCursor = & $runner @inputs -Source Codex -Path @('tracked.txt') -Base HEAD -ReviewContext $reviewContext | ConvertFrom-Json
+                $stockCursor.status | Should Be 'reviewed'
+                $stockCursor.reviewer | Should Be 'Cursor'
+            }
+            finally { $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = $oldHelpMode }
             $missingContext = $null
             try { & $runner @inputs -Source Codex -Path @('tracked.txt') -Base HEAD }
             catch { $missingContext = $_.Exception.Message }

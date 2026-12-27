@@ -17,7 +17,10 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
         "list_dir",
         "list_resources",
         "read_resource",
-        "call_mcp_tool"
+        "call_mcp_tool",
+        "search_web",
+        "read_url",
+        "read_url_content"
     };
 
     private static readonly HashSet<string> McpWrapperTools = new(StringComparer.OrdinalIgnoreCase)
@@ -51,7 +54,8 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
     private static readonly HashSet<string> SearchTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "grep_search",
-        "find_by_name"
+        "find_by_name",
+        "search_web"
     };
 
     private readonly StringBuilder _responseBuilder = new();

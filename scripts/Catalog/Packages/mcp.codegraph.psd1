@@ -11,12 +11,14 @@
                 CheckCommand = 'node'
                 AlternateCommands = @('npm', 'npx')
                 WingetId = 'OpenJS.NodeJS.LTS'
+                MinVersion = '22.0.0'
             }
             @{
                 Id = 'codegraph'
                 DisplayName = 'codegraph'
                 CheckCommand = 'codegraph'
                 NpmPackage = '@colbymchenry/codegraph'
+                UpgradeOnReinstall = $true
             }
         )
         LegacyComponents = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.codegraph-skill', 'component.cursor.codegraph-skill', 'component.codex.codegraph-guidance', 'component.cursor.codegraph-guidance', 'component.cursor.codegraph-mcp', 'component.codex.codegraph-mcp')

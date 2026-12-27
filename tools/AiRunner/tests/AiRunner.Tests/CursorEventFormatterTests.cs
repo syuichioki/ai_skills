@@ -98,4 +98,59 @@ public sealed class CursorEventFormatterTests
     {
         Assert.Null(CursorEventFormatter.TryExtractAssistantTextChunk("{\"type\":\"thinking\",\"text\":\"internal\"}"));
     }
+
+    /// <summary>stream-partial-outputのデルタ＋重複まとめ行＋tool_call＋連結resultを正しくターン分離します。</summary>
+    [Fact]
+    public void ParseStdout_SeparatesPartialAssistantTurnsAcrossToolCalls()
+    {
+        var state = new CursorRunState();
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"Serena \"}]},\"timestamp_ms\":1}", state, false);
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"を確認します。\"}]},\"timestamp_ms\":2}", state, false);
+        // ターン末尾の重複まとめ行（timestamp_ms あり）は二重追記されない
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"Serena を確認します。\"}]},\"timestamp_ms\":3}", state, false);
+        CursorEventFormatter.ParseStdout("{\"type\":\"tool_call\",\"subtype\":\"started\",\"tool_call\":{\"readToolCall\":{\"args\":{\"path\":\"README.md\"}}}}", state, false);
+        Assert.Null(state.LastAssistantTurnAfterTools);
+
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"{\\\"summary\\\":\\\"ok\\\"\"}]},\"timestamp_ms\":4}", state, false);
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\",\\\"findings\\\":[]}\"}]},\"timestamp_ms\":5}", state, false);
+        // ターン末尾のまとめ行（timestamp_ms なし）
+        CursorEventFormatter.ParseStdout("{\"type\":\"assistant\",\"message\":{\"content\":[{\"text\":\"{\\\"summary\\\":\\\"ok\\\",\\\"findings\\\":[]}\"}]}}", state, false);
+        CursorEventFormatter.ParseStdout("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Serena を確認します。{\\\"summary\\\":\\\"ok\\\",\\\"findings\\\":[]}\"}", state, false);
+
+        Assert.True(state.HasResult);
+        Assert.True(state.ResultIsSuccess);
+        Assert.False(state.ResultIsError);
+        Assert.Equal(2, state.AssistantTurns.Count);
+        Assert.Equal("Serena を確認します。", state.AssistantTurns[0]);
+        Assert.Equal("{\"summary\":\"ok\",\"findings\":[]}", state.LastAssistantTurnAfterTools);
+        Assert.Equal("{\"summary\":\"ok\",\"findings\":[]}", state.FinalMessage);
+    }
+
+    /// <summary>is_error=true の result イベントをエラー扱いします。</summary>
+    [Fact]
+    public void ParseStdout_TreatsIsErrorResultAsFailure()
+    {
+        var state = new CursorRunState();
+        var item = Assert.Single(CursorEventFormatter.ParseStdout("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"boom\"}", state, false));
+
+        Assert.True(state.HasResult);
+        Assert.False(state.ResultIsSuccess);
+        Assert.True(state.ResultIsError);
+        Assert.Equal(ProgressKind.Failed, item.Kind);
+    }
+
+    /// <summary>Cursor CLI 2026.12系の tool_call.function 形式（glob/grep/use_tool）を分類・命名します。</summary>
+    [Theory]
+    [InlineData("glob", "{\\\"target_directory\\\":\\\"C:\\\\repo\\\"}", ProgressKind.Search, "glob")]
+    [InlineData("grep", "{\\\"pattern\\\":\\\"foo\\\"}", ProgressKind.Search, "grep")]
+    [InlineData("use_tool", "{\\\"tool_name\\\":\\\"context-mode__ctx_execute\\\",\\\"tool_input\\\":{}}", ProgressKind.Execute, "context-mode__ctx_execute")]
+    public void ParseStdout_ClassifiesFunctionToolCalls(string fnName, string argsJson, ProgressKind expectedKind, string expectedSummary)
+    {
+        var state = new CursorRunState();
+        var line = $"{{\"type\":\"tool_call\",\"subtype\":\"started\",\"tool_call\":{{\"function\":{{\"name\":\"{fnName}\",\"arguments\":\"{argsJson}\"}}}}}}";
+        var item = Assert.Single(CursorEventFormatter.ParseStdout(line, state, false));
+
+        Assert.Equal(expectedKind, item.Kind);
+        Assert.Equal(expectedSummary, item.Summary);
+    }
 }

@@ -77,6 +77,24 @@ public sealed class AntigravityEventFormatterTests
         Assert.Contains($"call_mcp_tool:{mcpToolName}", formatter.NonReadOnlyToolsExecuted);
     }
 
+    [Theory]
+    [InlineData("search_web")]
+    [InlineData("read_url")]
+    [InlineData("read_url_content")]
+    public void ParseStdout_AllowsReadOnlyWebToolsWhenDone(string toolName)
+    {
+        var formatter = new AntigravityEventFormatter();
+
+        var active = formatter.ParseStdout("{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"tool_name\":\"" + toolName + "\",\"state\":\"ACTIVE\"}}");
+        formatter.ParseStdout("{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"tool_name\":\"" + toolName + "\",\"state\":\"DONE\"}}");
+
+        Assert.Empty(formatter.NonReadOnlyToolsExecuted);
+        if (toolName == "search_web")
+        {
+            Assert.Equal(ProgressKind.Search, Assert.Single(active.Events).Kind);
+        }
+    }
+
     [Fact]
     public void ParseStderr_DetectsDeadlineExceeded()
     {

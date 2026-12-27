@@ -9,6 +9,9 @@ if (-not (Get-Command Ensure-SkillPrerequisites -ErrorAction SilentlyContinue)) 
 if (-not (Get-Command Get-JsonMergeState -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'SkillConfigMerge.ps1')
 }
+if (-not (Get-Command Write-SkillNextStepsChecklist -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'SkillNextSteps.ps1')
+}
 if (-not (Get-Command Get-SkillCatalogModel -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'SkillCatalogLoader.ps1')
 }
@@ -463,9 +466,28 @@ function Resolve-SkillPackageOperationPlan {
     return @(Get-SkillPackageUninstallPlan -PackageIds $PackageIds -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot)
 }
 
+function Test-PathContainsPlaintextGitHubPat {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    if (-not $Path.EndsWith('\.cursor\mcp.json', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    try {
+        $raw = [IO.File]::ReadAllText($Path)
+        return ($raw -match '(?:ghp_|github_pat_)\S+')
+    }
+    catch {
+        return $false
+    }
+}
+
 function Backup-SkillPath {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$DestinationRoot, [Parameter(Mandatory)][string]$BackupRoot, [Parameter(Mandatory)][hashtable]$Context, [switch]$NoBackup)
     if ($NoBackup -or -not (Test-Path -LiteralPath $Path) -or $Context.ContainsKey($Path)) { return }
+    if (Test-PathContainsPlaintextGitHubPat -Path $Path) {
+        # 平文の GitHub PAT を永続バックアップへ複製しない（ロールバックは一時スナップショットで担保する）。
+        Write-Host "  Skip persistent backup for $Path (plaintext GitHub PAT detected)" -ForegroundColor Yellow
+        $Context[$Path] = $true
+        return
+    }
     $relative = Get-PortableRelativePath -Root $DestinationRoot -Path $Path
     $backupPath = Join-Path $BackupRoot $relative
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $backupPath) | Out-Null
@@ -788,6 +810,412 @@ function Install-SkillComponentContent {
     throw "Unsupported catalog component kind: $($Component.Kind)"
 }
 
+function Test-IsRealUserProfileRoot {
+    param([Parameter(Mandatory)][string]$DestinationRoot)
+    if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) { return $false }
+    $destFull = [IO.Path]::GetFullPath($DestinationRoot).TrimEnd('\')
+    $homeFull = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+    return $destFull.Equals($homeFull, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Remove-DeprecatedCursorContextModeHooks {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)]$Transaction,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    $hooksPath = Join-Path $DestinationRoot '.cursor\hooks.json'
+    if (-not (Test-Path -LiteralPath $hooksPath -PathType Leaf)) { return $false }
+
+    $raw = [IO.File]::ReadAllText($hooksPath)
+    if ($raw -notmatch 'context-mode hook cursor') { return $false }
+
+    $doc = $raw | ConvertFrom-Json
+    if ($null -eq $doc -or -not ($doc.PSObject.Properties.Name -contains 'hooks') -or $null -eq $doc.hooks) { return $false }
+
+    $changed = $false
+    $newHooks = [ordered]@{}
+    foreach ($prop in $doc.hooks.PSObject.Properties) {
+        $items = @($prop.Value)
+        $kept = @($items | Where-Object {
+            if ($null -eq $_) { return $false }
+            $cmd = if ($_.PSObject.Properties.Name -contains 'command') { [string]$_.command } else { '' }
+            return $cmd -notmatch 'context-mode hook cursor'
+        })
+        if ($kept.Count -ne $items.Count) { $changed = $true }
+        if ($kept.Count -gt 0) {
+            $newHooks[$prop.Name] = @($kept)
+        }
+    }
+    if (-not $changed) { return $false }
+
+    if (-not $PSCmdlet.ShouldProcess($hooksPath, 'Remove deprecated Cursor context-mode hooks')) {
+        return $false
+    }
+
+    $doc.hooks = $newHooks
+    Save-SkillTransactionPath -Transaction $Transaction -Path $hooksPath
+    Backup-SkillPath -Path $hooksPath -DestinationRoot $DestinationRoot -BackupRoot $BackupRoot -Context $BackupContext -NoBackup:$NoBackup
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($hooksPath, (($doc | ConvertTo-Json -Depth 20) + [Environment]::NewLine), $utf8NoBom)
+    $msg = '廃止済みの Cursor フック（context-mode hook cursor）を .cursor/hooks.json から自動削除しました'
+    Write-Host "  $msg"
+    if ($null -ne $Notices) { $Notices.Add($msg) }
+    return $true
+}
+
+function Ensure-CodeGraphCodexPromptHook {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)]$Transaction,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    $hooksPath = Join-Path $DestinationRoot '.codex\hooks.json'
+    $doc = if (Test-Path -LiteralPath $hooksPath -PathType Leaf) {
+        ConvertFrom-JsonHashtable -Json ([IO.File]::ReadAllText($hooksPath))
+    }
+    else {
+        @{ hooks = @{} }
+    }
+
+    if (-not $doc.ContainsKey('hooks') -or $null -eq $doc['hooks'] -or -not ($doc['hooks'] -is [hashtable])) {
+        $doc['hooks'] = @{}
+    }
+    $hooksMap = $doc['hooks']
+    if (-not $hooksMap.ContainsKey('UserPromptSubmit') -or $null -eq $hooksMap['UserPromptSubmit']) {
+        $hooksMap['UserPromptSubmit'] = @()
+    }
+    $upsList = @($hooksMap['UserPromptSubmit'])
+
+    foreach ($group in $upsList) {
+        if ($null -eq $group -or -not ($group -is [hashtable]) -or -not $group.ContainsKey('hooks')) { continue }
+        foreach ($entry in @($group['hooks'])) {
+            if ($null -eq $entry) { continue }
+            $cmd = if ($entry -is [hashtable] -and $entry.ContainsKey('command')) { [string]$entry['command'] } else { '' }
+            $cmdWin = if ($entry -is [hashtable] -and $entry.ContainsKey('commandWindows')) { [string]$entry['commandWindows'] } else { '' }
+            if ($cmd -match 'codegraph.*prompt-hook' -or $cmdWin -match 'codegraph.*prompt-hook') {
+                return $false
+            }
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($hooksPath, 'Add CodeGraph UserPromptSubmit hook for Codex')) {
+        return $false
+    }
+
+    $hookGroup = [ordered]@{
+        hooks = @(
+            [ordered]@{
+                type = 'command'
+                command = 'codegraph prompt-hook'
+                commandWindows = 'codegraph.cmd prompt-hook'
+                timeout = 60
+                statusMessage = 'Checking CodeGraph'
+                additionalContextLimit = 10000
+            }
+        )
+    }
+    $hooksMap['UserPromptSubmit'] = @($upsList + @($hookGroup))
+
+    Save-SkillTransactionPath -Transaction $Transaction -Path $hooksPath
+    Backup-SkillPath -Path $hooksPath -DestinationRoot $DestinationRoot -BackupRoot $BackupRoot -Context $BackupContext -NoBackup:$NoBackup
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $hooksPath) | Out-Null
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($hooksPath, ((ConvertTo-PrettyJson -InputObject $doc) + [Environment]::NewLine), $utf8NoBom)
+    $msg = 'Codex 用フック（codegraph.cmd prompt-hook）を .codex/hooks.json に追加しました（Codex で /hooks を実行して承認する）'
+    Write-Host "  $msg"
+    if ($null -ne $Notices) { $Notices.Add($msg) }
+    return $true
+}
+
+function Remove-CodeGraphCodexPromptHook {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)]$Transaction,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    $hooksPath = Join-Path $DestinationRoot '.codex\hooks.json'
+    if (-not (Test-Path -LiteralPath $hooksPath -PathType Leaf)) { return $false }
+
+    $doc = ConvertFrom-JsonHashtable -Json ([IO.File]::ReadAllText($hooksPath))
+    if (-not $doc.ContainsKey('hooks') -or $null -eq $doc['hooks'] -or -not ($doc['hooks'] -is [hashtable])) { return $false }
+    $hooksMap = $doc['hooks']
+    if (-not $hooksMap.ContainsKey('UserPromptSubmit') -or $null -eq $hooksMap['UserPromptSubmit']) { return $false }
+
+    $upsList = @($hooksMap['UserPromptSubmit'])
+    $keptGroups = @()
+    $removedCount = 0
+
+    foreach ($group in $upsList) {
+        if ($null -eq $group -or -not ($group -is [hashtable]) -or -not $group.ContainsKey('hooks')) {
+            $keptGroups += @($group)
+            continue
+        }
+
+        $entries = @($group['hooks'])
+        $keptEntries = @()
+        foreach ($entry in $entries) {
+            if ($null -eq $entry) { continue }
+            $cmd = if ($entry -is [hashtable] -and $entry.ContainsKey('command')) { [string]$entry['command'] } else { '' }
+            $cmdWin = if ($entry -is [hashtable] -and $entry.ContainsKey('commandWindows')) { [string]$entry['commandWindows'] } else { '' }
+            if ($cmd -match 'codegraph.*prompt-hook' -or $cmdWin -match 'codegraph.*prompt-hook') {
+                $removedCount++
+                continue
+            }
+            $keptEntries += @($entry)
+        }
+
+        if ($keptEntries.Count -gt 0) {
+            $group['hooks'] = @($keptEntries)
+            $keptGroups += @($group)
+        }
+    }
+
+    if ($removedCount -eq 0) { return $false }
+
+    if (-not $PSCmdlet.ShouldProcess($hooksPath, 'Remove CodeGraph UserPromptSubmit hook for Codex')) {
+        return $false
+    }
+
+    if ($keptGroups.Count -eq 0) {
+        $hooksMap.Remove('UserPromptSubmit')
+    }
+    else {
+        $hooksMap['UserPromptSubmit'] = @($keptGroups)
+    }
+
+    Save-SkillTransactionPath -Transaction $Transaction -Path $hooksPath
+    Backup-SkillPath -Path $hooksPath -DestinationRoot $DestinationRoot -BackupRoot $BackupRoot -Context $BackupContext -NoBackup:$NoBackup
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($hooksPath, ((ConvertTo-PrettyJson -InputObject $doc) + [Environment]::NewLine), $utf8NoBom)
+    $msg = 'Codex 用フック（codegraph.cmd prompt-hook）を .codex/hooks.json から削除しました'
+    Write-Host "  $msg"
+    if ($null -ne $Notices) { $Notices.Add($msg) }
+    return $true
+}
+
+function Test-CodexCodeGraphInstalled {
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        $Catalog = $null
+    )
+
+    $cgCatalog = $Catalog
+    $needsReload = ($null -eq $cgCatalog) -or (-not $cgCatalog.PackageById.ContainsKey('mcp.codegraph'))
+    if (-not $needsReload) {
+        $pkgCandidate = $cgCatalog.PackageById['mcp.codegraph']
+        $codexCompIds = @(Get-SkillPackageComponentIds -Package $pkgCandidate -Target 'Codex')
+        if ($codexCompIds.Count -eq 0) {
+            $needsReload = $true
+        }
+        else {
+            foreach ($compId in $codexCompIds) {
+                if (-not $cgCatalog.ComponentById.ContainsKey($compId)) {
+                    $needsReload = $true
+                    break
+                }
+            }
+        }
+    }
+    if ($needsReload) {
+        $cgCatalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -PackageIds @('mcp.codegraph')
+    }
+    if (-not $cgCatalog.PackageById.ContainsKey('mcp.codegraph')) { return $false }
+
+    $pkg = $cgCatalog.PackageById['mcp.codegraph']
+    if (-not (Test-SkillPackageSupportsTarget -Package $pkg -Target 'Codex')) { return $false }
+    $state = Get-SkillPackageState -Package $pkg -Catalog $cgCatalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target 'Codex'
+    return ($state.State -ne 'NotInstalled')
+}
+
+function Protect-CursorGitHubMcpToken {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)]$Transaction,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [switch]$SkipEnvironmentWrite,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    $mcpPath = Join-Path $DestinationRoot '.cursor\mcp.json'
+    if (-not (Test-Path -LiteralPath $mcpPath -PathType Leaf)) { return $false }
+
+    $doc = ConvertFrom-JsonHashtable -Json ([IO.File]::ReadAllText($mcpPath))
+    if (-not $doc.ContainsKey('mcpServers') -or -not ($doc['mcpServers'] -is [hashtable])) { return $false }
+    if (-not $doc['mcpServers'].ContainsKey('github') -or -not ($doc['mcpServers']['github'] -is [hashtable])) { return $false }
+    $github = $doc['mcpServers']['github']
+    if (-not $github.ContainsKey('headers') -or -not ($github['headers'] -is [hashtable])) { return $false }
+    if (-not $github['headers'].ContainsKey('Authorization')) { return $false }
+
+    $authValue = [string]$github['headers']['Authorization']
+    if ($authValue -match '\$\{env:GITHUB_PERSONAL_ACCESS_TOKEN\}') { return $false }
+
+    $tokenMatch = [regex]::Match($authValue, '^\s*(?:Bearer\s+)?((?:ghp_|github_pat_)\S+)\s*$')
+    if (-not $tokenMatch.Success) { return $false }
+
+    $isRealProfile = Test-IsRealUserProfileRoot -DestinationRoot $DestinationRoot
+    if (-not $isRealProfile -and -not $SkipEnvironmentWrite) {
+        # 非実プロファイル（-DestinationRoot 指定時）では環境変数へ退避できないため、平文を消さずに警告だけ出す。
+        $skipMsg = '非実プロファイル（-DestinationRoot）のため .cursor/mcp.json の平文 GitHub PAT 退避をスキップしました（トークンは保持）'
+        Write-Host "  $skipMsg" -ForegroundColor Yellow
+        if ($null -ne $Notices) { $Notices.Add($skipMsg) }
+        return $false
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($mcpPath, 'Migrate plaintext GitHub PAT to GITHUB_PERSONAL_ACCESS_TOKEN env var')) {
+        return $false
+    }
+
+    $token = $tokenMatch.Groups[1].Value
+    if ($isRealProfile -and -not $SkipEnvironmentWrite) {
+        [Environment]::SetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', $token, 'User')
+    }
+    $github['headers']['Authorization'] = 'Bearer ${env:GITHUB_PERSONAL_ACCESS_TOKEN}'
+
+    # 平文 PAT が永続バックアップへ残らないよう、永続 Backup-SkillPath は行わず一時スナップショット（成功時削除）のみ記録する。
+    Save-SkillTransactionPath -Transaction $Transaction -Path $mcpPath
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($mcpPath, ((ConvertTo-PrettyJson -InputObject $doc) + [Environment]::NewLine), $utf8NoBom)
+
+    $msg = '平文の GitHub PAT を環境変数 GITHUB_PERSONAL_ACCESS_TOKEN へ退避しました（平文バックアップは作成していません。GitHub 側での PAT ローテーション、または Cursor OAuth 連携への切替を推奨）'
+    Write-Host "  $msg" -ForegroundColor Yellow
+    if ($null -ne $Notices) { $Notices.Add($msg) }
+    return $true
+}
+
+function Invoke-ContextModeCodexSetup {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    if (-not (Test-IsRealUserProfileRoot -DestinationRoot $DestinationRoot)) { return $false }
+    if (-not (Test-SkillCommandAvailable -CommandName 'context-mode')) { return $false }
+    $nodeVer = Get-SkillCommandVersion -CommandName 'node'
+    if ($null -eq $nodeVer -or $nodeVer -lt [version]'24.15.0') { return $false }
+
+    if (-not $PSCmdlet.ShouldProcess('codex', 'Run context-mode setup --yes --agents codex')) {
+        Write-Host 'WhatIf: context-mode setup --yes --agents codex'
+        return $false
+    }
+
+    $setupTx = New-SkillTransaction -DestinationRoot $DestinationRoot
+    $setupCommitted = $false
+    $setupRolledBack = $false
+    try {
+        foreach ($rel in @('.codex\config.toml', '.codex\hooks.json')) {
+            $targetPath = Join-Path $DestinationRoot $rel
+            Save-SkillTransactionPath -Transaction $setupTx -Path $targetPath
+            if (Test-Path -LiteralPath $targetPath -PathType Leaf) {
+                Backup-SkillPath -Path $targetPath -DestinationRoot $DestinationRoot -BackupRoot $BackupRoot -Context $BackupContext -NoBackup:$NoBackup
+            }
+        }
+
+        Write-Host 'Running context-mode setup --yes --agents codex...'
+        $global:LASTEXITCODE = 0
+        $setupOut = (& context-mode setup --yes --agents codex 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            $rollbackErrors = @(Restore-SkillTransaction -Transaction $setupTx)
+            if ($rollbackErrors.Count -eq 0) {
+                $setupRolledBack = $true
+                $msg = "context-mode setup --yes --agents codex が終了コード $LASTEXITCODE を返しました。.codex/config.toml と .codex/hooks.json を実行前の状態へ復元しました。context-mode doctor --agents codex で状態を確認する"
+            }
+            else {
+                $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+                $msg = "context-mode setup --yes --agents codex が終了コード $LASTEXITCODE を返しました。復元にも失敗したためスナップショットを確認してください: $($setupTx.Root) ($rollbackDetails)"
+            }
+            Write-Host $msg -ForegroundColor Yellow
+            if ($null -ne $Notices) { $Notices.Add($msg) }
+            return $false
+        }
+        $setupCommitted = $true
+        return $true
+    }
+    catch {
+        $originalMessage = $_.Exception.Message
+        $rollbackErrors = @(Restore-SkillTransaction -Transaction $setupTx)
+        if ($rollbackErrors.Count -eq 0) {
+            $setupRolledBack = $true
+            $msg = "context-mode setup --yes --agents codex で例外が発生しました: $originalMessage（.codex/config.toml と .codex/hooks.json を実行前の状態へ復元しました）"
+        }
+        else {
+            $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+            $msg = "context-mode setup --yes --agents codex で例外が発生しました: $originalMessage（復元にも失敗したためスナップショットを確認してください: $($setupTx.Root) ($rollbackDetails)）"
+        }
+        Write-Host $msg -ForegroundColor Yellow
+        if ($null -ne $Notices) { $Notices.Add($msg) }
+        return $false
+    }
+    finally {
+        if ($setupCommitted -or $setupRolledBack) {
+            Remove-SkillTransaction -Transaction $setupTx
+        }
+        else {
+            Write-Warning "context-mode setup のロールバックに失敗したため、一時スナップショットを保持しています: $($setupTx.Root)"
+        }
+    }
+}
+
+function Invoke-EnsureCodeGraphCodexHookSafely {
+    param(
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        [Parameter(Mandatory)][hashtable]$BackupContext,
+        [switch]$NoBackup,
+        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
+    )
+
+    $postTx = New-SkillTransaction -DestinationRoot $DestinationRoot
+    $committed = $false
+    $rolledBack = $false
+    try {
+        [void](Ensure-CodeGraphCodexPromptHook -DestinationRoot $DestinationRoot -Transaction $postTx -BackupRoot $BackupRoot -BackupContext $BackupContext -NoBackup:$NoBackup -Notices $Notices)
+        $committed = $true
+    }
+    catch {
+        $originalMessage = $_.Exception.Message
+        $rollbackErrors = @(Restore-SkillTransaction -Transaction $postTx)
+        if ($rollbackErrors.Count -eq 0) {
+            $rolledBack = $true
+            throw
+        }
+
+        $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+        throw "CodeGraph フックの再保証に失敗しました: $originalMessage ロールバックにも失敗しました。スナップショットを確認してください: $($postTx.Root) ($rollbackDetails)"
+    }
+    finally {
+        if ($committed -or $rolledBack) {
+            Remove-SkillTransaction -Transaction $postTx
+        }
+        else {
+            Write-Warning "CodeGraph フック再保証のロールバックに失敗したため、一時スナップショットを保持しています: $($postTx.Root)"
+        }
+    }
+}
+
 function Test-PackageHasPreferInstaller {
     param([Parameter(Mandatory)]$Package, [Parameter(Mandatory)][string]$InstallerName)
     if ($Package -is [hashtable]) {
@@ -810,6 +1238,7 @@ function Invoke-SkillManagerOperation {
         [switch]$NoBackup,
         [switch]$SkipBootstrap,
         [switch]$NonInteractive,
+        [switch]$SuppressNextSteps,
         [hashtable]$PreparedReviewers = @{},
         [hashtable]$OperationResult = $null
     )
@@ -845,8 +1274,9 @@ function Invoke-SkillManagerOperation {
     }
     elseif ($Reviewer) { throw '-Reviewer requires the ai.peer-review package.' }
 
+    $notices = [Collections.Generic.List[string]]::new()
     if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
-        Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -SkipBootstrap:$SkipBootstrap
+        Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -Action $Action -SkipBootstrap:$SkipBootstrap -NonInteractive:$NonInteractive -Notices $notices
     }
 
     $packageStates = @()
@@ -1030,6 +1460,27 @@ function Invoke-SkillManagerOperation {
             }
         }
 
+        $cursorTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Cursor')
+        $codexTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex')
+
+        if ($cursorTargetIncluded -and ($operationPackageIds -contains 'mcp.context-mode')) {
+            # Install / Reinstall / Uninstall のいずれでも廃止済み Cursor フックが残らないよう除去する。
+            [void](Remove-DeprecatedCursorContextModeHooks -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+        }
+        if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
+            if ($cursorTargetIncluded) {
+                [void](Protect-CursorGitHubMcpToken -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+            }
+            if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
+                [void](Ensure-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+            }
+        }
+        elseif ($Action -eq 'Uninstall') {
+            if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
+                [void](Remove-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+            }
+        }
+
         $transactionCommitted = $true
     }
     catch {
@@ -1062,9 +1513,48 @@ function Invoke-SkillManagerOperation {
     if (($backupContext.Count -gt 0) -and (-not $NoBackup)) {
         Write-Host "Backup created: $backupRoot"
     }
+
+    if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (-not $SkipBootstrap) -and (-not $WhatIfPreference) -and ($operationPackageIds -contains 'mcp.context-mode') -and ([string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex'))) {
+        # setup の成否にかかわらず、mcp.codegraph 導入済みなら codegraph の UserPromptSubmit フックが残っていることを再保証する
+        [void](Invoke-ContextModeCodexSetup -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+        if (($operationPackageIds -contains 'mcp.codegraph') -or (Test-CodexCodeGraphInstalled -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Catalog $catalog)) {
+            Invoke-EnsureCodeGraphCodexHookSafely -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices
+        }
+    }
+
     if ($reviewCli) {
         Request-AiPeerReviewAuthentication -Reviewer $Reviewer -Executable $reviewCli -NonInteractive:$NonInteractive
         $PreparedReviewers[$Reviewer] = $true
+    }
+
+    if (-not $SuppressNextSteps -and ($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (-not $WhatIfPreference)) {
+        $actionTargets = if ([string]::IsNullOrWhiteSpace($Target)) {
+            @(foreach ($candidateTarget in @('Antigravity', 'Codex', 'Cursor')) {
+                $supportsAny = $false
+                foreach ($pkgId in @($operationPackageIds)) {
+                    if ($catalog.PackageById.ContainsKey($pkgId) -and (Test-SkillPackageSupportsTarget -Package $catalog.PackageById[$pkgId] -Target $candidateTarget)) {
+                        $supportsAny = $true
+                        break
+                    }
+                }
+                if ($supportsAny) { $candidateTarget }
+            })
+        }
+        else {
+            @($Target)
+        }
+        $filteredExtra = @($notices | Where-Object { $_ -notmatch '^Skipped prerequisite update \(-SkipBootstrap\):' })
+        $isLiveProfile = Test-IsRealUserProfileRoot -DestinationRoot $destinationRoot
+        $checklistItems = @(Get-EnvironmentPendingNotices -DestinationRoot $destinationRoot -Targets $actionTargets -PackageIds $operationPackageIds -ExtraNotices $filteredExtra -SkipEnvironmentProbe:(-not $isLiveProfile))
+        if ($checklistItems.Count -gt 0 -and ($isLiveProfile -or $filteredExtra.Count -gt 0)) {
+            Write-SkillNextStepsChecklist -Items $checklistItems
+        }
+    }
+    elseif (-not $SuppressNextSteps -and $notices.Count -gt 0) {
+        $filteredExtra = @($notices | Where-Object { $_ -notmatch '^Skipped prerequisite update \(-SkipBootstrap\):' })
+        if ($filteredExtra.Count -gt 0) {
+            Write-SkillNextStepsChecklist -Items $filteredExtra
+        }
     }
 }
 
@@ -1253,6 +1743,12 @@ function Invoke-SkillManagerInteractive {
         Write-BrowserReaderExtensionInstallGuide -ExtensionDir $startupReminder.ExtensionDir -CopyToClipboard
         [void](Read-Host '確認したら Enter キーで Skill Manager を開きます')
         $selectionMessage = $startupReminder.ShortMessage
+    }
+    elseif (Test-IsRealUserProfileRoot -DestinationRoot $DestinationRoot) {
+        $envReminder = Get-SkillStartupEnvironmentReminders -DestinationRoot $DestinationRoot
+        if (-not [string]::IsNullOrWhiteSpace($envReminder)) {
+            $selectionMessage = $envReminder
+        }
     }
     $renderer = New-SkillConsoleRenderer
     try {

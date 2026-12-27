@@ -2,21 +2,24 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "local_shell|shell|shell_command|exec_command|Bash|Shell|apply_patch|Edit|Write|grep_files|ctx_execute|ctx_execute_file|ctx_batch_execute|ctx_fetch_and_index|ctx_search|ctx_index|mcp__",
+        "matcher": "^(Bash|apply_patch|mcp__context_mode__ctx_.*)$",
         "hooks": [
           {
             "type": "command",
-            "command": "context-mode hook codex pretooluse"
+            "command": "context-mode hook --agent codex",
+            "timeout": 5
           }
         ]
       }
     ],
     "PostToolUse": [
       {
+        "matcher": "^(Bash|apply_patch|mcp__context_mode__ctx_.*)$",
         "hooks": [
           {
             "type": "command",
-            "command": "context-mode hook codex posttooluse"
+            "command": "context-mode hook --agent codex",
+            "timeout": 5
           }
         ]
       }
@@ -26,17 +29,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "context-mode hook codex sessionstart"
-          }
-        ]
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "context-mode hook codex precompact"
+            "command": "context-mode hook --agent codex",
+            "timeout": 5
           }
         ]
       }
@@ -46,17 +40,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "context-mode hook codex userpromptsubmit"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "context-mode hook codex stop"
+            "command": "context-mode hook --agent codex",
+            "timeout": 5
           }
         ]
       }

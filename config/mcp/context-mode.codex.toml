@@ -1,5 +1,4 @@
 [mcp_servers.context-mode]
 command = "context-mode"
-
-[mcp_servers.context-mode.env]
-CONTEXT_MODE_PLATFORM = "codex"
+args = ["server", "--agent", "codex"]
+startup_timeout_sec = 120
