@@ -142,7 +142,7 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 - **Node.js バージョン検証・昇格**: `context-mode`（`>= 24.15.0`）、`codegraph` / `modern-web-guidance`（`>= 22.0.0`）の不足バージョンを検出し、`nvm`（導入・切替）または `winget` で自動更新
 - **Reinstall 時の CLI 最新化**: `context-mode`、`@colbymchenry/codegraph`、`uv`（＋ `serena-agent`）を自動更新（稼働中プロセスによるファイルロック時は強制終了せず警告として残件表示）
 - **旧 Cursor フック自動除去**: `mcp.context-mode` 導入・再導入時に `.cursor/hooks.json` から廃止済みの `context-mode hook cursor` を自動削除
-- **Codex CodeGraph フック自動追加**: `mcp.codegraph` 導入・再導入時に `.codex/hooks.json` へ `codegraph.cmd prompt-hook`（`UserPromptSubmit`）を冪等に追加（初回のみ Codex 内で `/hooks` 承認が必要）
+- **Codex CodeGraph フック自動追加**: `mcp.codegraph` 導入・再導入時に `.codex/hooks.json` へ `codegraph.cmd prompt-hook`（`UserPromptSubmit`）を冪等に追加（初回のみターミナルから Codex CLI（`codex`）を起動して `/hooks` で承認が必要。承認状態は `~/.codex/config.toml` 経由でアプリ版にも反映）
 - **Cursor GitHub PAT 自動保護**: `.cursor/mcp.json` に平文の GitHub PAT が含まれる場合、値を表示せずユーザー環境変数 `GITHUB_PERSONAL_ACCESS_TOKEN` へ退避して `${env:GITHUB_PERSONAL_ACCESS_TOKEN}` 参照へ書き換え
 - **Context Mode Codex セットアップ連携**: 実プロファイルかつ Node.js `>= 24.15.0` のとき、`context-mode setup --yes --agents codex` を実行して接続・フックを検証
 
@@ -158,7 +158,7 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 
 1. Codex / Cursor / Antigravity を再起動する
 2. Cursor または Antigravity の MCP 管理画面で `serena` / `context-mode` / `context7` / `codegraph` の接続を確認する
-3. Codex で新しいフックを追加した場合は `/hooks` で承認する
+3. Codex で新しいフックを追加した場合は、ターミナルで Codex CLI（`codex`）を起動して `/hooks` を実行し承認する（`/hooks` は CLI 専用コマンド。承認後にデスクトップアプリを再起動すると反映）
 4. Context ModeとCodeGraphは、各Skillに記載された操作手順で初期化・状態確認する
 
 ### Browser Reader（任意導入・実ブラウザ読取 / DOM 調査）

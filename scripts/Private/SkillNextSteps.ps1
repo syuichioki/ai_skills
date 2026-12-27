@@ -140,7 +140,7 @@ function Get-EnvironmentPendingNotices {
                         elseif (-not [string]::IsNullOrWhiteSpace($cmd)) { $cmd }
                         else { $_.Key }
                     } | Select-Object -Unique)
-                & $addUnique ("Codex を開いて /hooks を実行し、未承認フック（{0}）を承認する" -f ($names -join '、'))
+                & $addUnique ("ターミナルで Codex CLI（codex）を起動し、/hooks を実行して未承認フック（{0}）を承認する（アプリ版では不可・承認後にアプリ再起動で反映）" -f ($names -join '、'))
             }
         }
     }
@@ -181,7 +181,7 @@ function Get-SkillStartupEnvironmentReminders {
     $reminders = [Collections.Generic.List[string]]::new()
     $unapproved = @(Get-CodexUnapprovedHooks -DestinationRoot $DestinationRoot)
     if ($unapproved.Count -gt 0) {
-        $reminders.Add("Codex に未承認フックが $($unapproved.Count) 件あります（Codex 内で /hooks を実行して承認）")
+        $reminders.Add("Codex に未承認フックが $($unapproved.Count) 件あります（ターミナルで Codex CLI（codex）を起動し /hooks を実行して承認）")
     }
 
     $contextModeInstalled = (Test-Path -LiteralPath (Join-Path $DestinationRoot '.codex\skills\context-mode') -PathType Container) -or

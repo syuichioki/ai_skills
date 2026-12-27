@@ -932,7 +932,7 @@ function Ensure-CodeGraphCodexPromptHook {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $hooksPath) | Out-Null
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText($hooksPath, ((ConvertTo-PrettyJson -InputObject $doc) + [Environment]::NewLine), $utf8NoBom)
-    $msg = 'Codex 用フック（codegraph.cmd prompt-hook）を .codex/hooks.json に追加しました（Codex で /hooks を実行して承認する）'
+    $msg = 'Codex 用フック（codegraph.cmd prompt-hook）を .codex/hooks.json に追加しました（ターミナルで Codex CLI（codex）を起動し /hooks を実行して承認する）'
     Write-Host "  $msg"
     if ($null -ne $Notices) { $Notices.Add($msg) }
     return $true

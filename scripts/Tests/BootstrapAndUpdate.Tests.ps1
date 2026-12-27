@@ -330,6 +330,7 @@ trusted_hash = "sha256:bbb"
 
         $codexNotices = @(Get-EnvironmentPendingNotices -DestinationRoot $tempRoot -Targets @('Codex') -PackageIds @('mcp.codegraph'))
         ($codexNotices -join "`n") | Should Match 'Codex を再起動'
+        ($codexNotices -join "`n") | Should Match 'Codex CLI'
         ($codexNotices -join "`n") | Should Match '/hooks'
         ($codexNotices -join "`n") | Should Match 'codegraph prompt-hook'
 
