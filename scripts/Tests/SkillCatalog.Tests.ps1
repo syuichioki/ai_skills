@@ -70,8 +70,8 @@ function Invoke-BrowserReaderBridgeTestFixture {
 Describe 'Skill catalog loading' {
     It 'keeps the package index complete and unique' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
-        @($index.Packages).Count | Should Be 14
-        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 14
+        @($index.Packages).Count | Should Be 13
+        @($index.Packages | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 13
         $index.PackageById.ContainsKey('mcp.serena') | Should Be $true
         $index.PackageById['codex.modern-web-guidance'].Optional | Should Be $true
         $index.PackageById['mcp.browser-reader'].Optional | Should Be $true
@@ -81,7 +81,6 @@ Describe 'Skill catalog loading' {
     It 'uses Skill labels for AI-specific skills while retaining their target and package ID' {
         $index = Get-SkillCatalogIndex -RepositoryRoot $repositoryRoot
         $expected = @{
-            'codex.delegate-to-cursor' = 'Skill: delegate-to-cursor'
             'codex.wpf-app-design' = 'Skill: wpf-app-design'
             'codex.wpf-polish' = 'Skill: wpf-polish'
             'codex.modern-web-guidance' = 'Skill: modern-web-guidance'
@@ -111,7 +110,7 @@ Describe 'Skill catalog loading' {
 
         $output = & $windowsPowerShell -NoProfile -NonInteractive -Command $command
         $LASTEXITCODE | Should Be 0
-        (@($output) -join "`n") | Should Match '^14$'
+        (@($output) -join "`n") | Should Match '^13$'
     }
 
     It 'supports Antigravity WhatIf in Windows PowerShell' {
@@ -136,9 +135,9 @@ Describe 'Skill catalog loading' {
 
     It 'loads the complete catalog with the expected component count' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
-        @($catalog.Packages).Count | Should Be 14
-        @($catalog.Components).Count | Should Be 75
-        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 75
+        @($catalog.Packages).Count | Should Be 13
+        @($catalog.Components).Count | Should Be 72
+        @($catalog.Components | ForEach-Object Id | Sort-Object -Unique).Count | Should Be 72
     }
 
     It 'models the visual-check packages as optional children of wpf-polish' {

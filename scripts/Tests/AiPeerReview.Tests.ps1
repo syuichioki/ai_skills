@@ -78,10 +78,10 @@ Describe 'External AI review installation' {
         (Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Antigravity).State | Should Be 'NotInstalled'
     }
 
-    It 'preserves shared AiRunner tools when uninstalling ai.peer-review on Cursor while codex.delegate-to-cursor is installed' {
+    It 'preserves shared AiRunner tools when uninstalling ai.peer-review on Cursor while Codex ai.peer-review is installed' {
         Mock Publish-AiRunnerTools { Write-FakeAiRunnerFiles -Destination $Destination -ComponentId $Component.Id }
         $profile = Join-Path $TestDrive 'cross-target-profile'
-        Invoke-SkillManagerOperation -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Action Install -SkipBootstrap -NoBackup
+        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Reviewer Antigravity -Action Install -SkipBootstrap -NoBackup
         Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Cursor -Reviewer Codex -Action Install -SkipBootstrap -NoBackup
         Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $true
 
@@ -89,7 +89,7 @@ Describe 'External AI review installation' {
         Test-Path -LiteralPath (Join-Path $profile '.cursor/skills/ai-peer-review/reviewer.txt') | Should Be $false
         Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $true
 
-        Invoke-SkillManagerOperation -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Action Uninstall -SkipBootstrap -NoBackup
+        Invoke-SkillManagerOperation -PackageIds @('ai.peer-review') -RepositoryRoot $repositoryRoot -DestinationRoot $profile -Target Codex -Action Uninstall -SkipBootstrap -NoBackup
         Test-Path -LiteralPath (Join-Path $profile '.ai-skills/ai-runner/AiRunner.Cli.exe') | Should Be $false
     }
 }

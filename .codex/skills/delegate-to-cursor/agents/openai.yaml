@@ -1,4 +1,0 @@
-interface:
-  display_name: "Delegate to Cursor"
-  short_description: "Delegate implementation and visual polish to Cursor"
-  default_prompt: "Use $delegate-to-cursor to investigate this change, define behavior and architecture constraints, delegate implementation and any bounded visual design work to Cursor CLI, then review the result."

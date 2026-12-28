@@ -15,7 +15,6 @@ description: Use Serena MCP for semantic code navigation, safe renames, and symb
 6. When Serena is available, call `get_current_config` once for a new session, and re-check it when switching repositories in the same conversation.
 7. If there is no active project, or the active project does not match the target repository root, call `activate_project` with that target root before searching.
 8. After activation, continue to a relevant Serena query. Activation, configuration output, or a Dashboard window alone is not evidence that the code investigation used Serena.
-9. In delegated mode, perform these checks only when additional Serena investigation is required.
 
 ## Navigate symbols
 

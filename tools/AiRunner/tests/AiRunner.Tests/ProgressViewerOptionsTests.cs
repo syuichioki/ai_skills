@@ -6,7 +6,7 @@ namespace AiRunner.Tests;
 public sealed class ProgressViewerOptionsTests
 {
     [Fact]
-    public void Parse_AllowsOptionalArtifactPathAndCustomTitles()
+    public void Parse_AllowsCustomTitlesAndAutoClose()
     {
         var options = ProgressViewerOptions.Parse([
             "--pipe", "p1",
@@ -18,7 +18,6 @@ public sealed class ProgressViewerOptionsTests
             "--auto-close-seconds", "10"
         ]);
 
-        Assert.Null(options.ArtifactPath);
         Assert.Equal("Antigravity Review (high)", options.Title);
         Assert.Equal("Antigravity Review", options.ShortTitle);
         Assert.Equal("Antigravity の応答を待っています", options.WaitingText);
@@ -27,15 +26,13 @@ public sealed class ProgressViewerOptionsTests
     }
 
     [Fact]
-    public void Parse_PreservesLegacyDefaults()
+    public void Parse_UsesGenericDefaults()
     {
         var options = ProgressViewerOptions.Parse([
             "--pipe", "p1",
-            "--control-pipe", "c1",
-            "--artifact-path", @"C:\artifacts\1"
+            "--control-pipe", "c1"
         ]);
 
-        Assert.Equal(@"C:\artifacts\1", options.ArtifactPath);
         Assert.Equal(ProgressViewerOptions.DefaultTitle, options.Title);
         Assert.Equal(ProgressViewerOptions.DefaultShortTitle, options.ShortTitle);
         Assert.Equal(ProgressViewerOptions.DefaultWaitingText, options.WaitingText);

@@ -1,64 +1,3 @@
-<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->
-## Cursor Implementation Delegation
-
-### Delegation policy
-
-- Consider delegating meaningful code edits, multi-file changes, or implementation work that includes builds or tests to the available `delegate-to-cursor` Skill.
-- Do not delegate one-line fixes or work that is clearer and more efficient for Codex to perform directly.
-- Codex owns product requirements, behavior, architecture constraints, impact analysis, the Cursor Implementation Brief, and the post-implementation review. For UI tasks, Cursor may decide layout, spacing, colors, typography, and visual hierarchy within the approved constraints.
-- Codex remains responsible for the final result even when implementation is delegated.
-- Do not start implementation or delegation before required user approval of the plan.
-
-### Delegated task marker
-
-Start every implementation prompt sent to Cursor with:
-
-```text
-[CODEX_DELEGATED_TASK]
-```
-
-### Implementation Brief
-
-Before delegation, prepare an Implementation Brief with the following sections as applicable:
-
-- `Objective`
-- `Confirmed Findings`
-- `Root Cause`
-- `Design Decisions`
-- `Visual Design Brief` for UI tasks
-- `Relevant Files and Symbols`
-- `Implementation Steps`
-- `Constraints and Out-of-Scope Items`
-- `Reference Code`
-- `Visual Verification` for UI tasks
-- `Must Verify Before Editing`
-- `Do Not Re-investigate Unless Inconsistent`
-- `Verification Commands`
-- `Completion Criteria`
-
-Make the Brief concrete about files, symbols, current and expected behavior, design decisions, and verification. For UI tasks, include the existing screen, reference images, the visual decisions Cursor may make, behavior to preserve, and visual acceptance criteria. Distinguish confirmed facts from assumptions. Do not send an ambiguous request that only says to investigate and fix the issue. If the Brief conflicts with the current source, configuration, diff, build, or tests, treat the current repository state as authoritative.
-
-### Preventing concurrent edits
-
-- Codex and Cursor must not edit the same file in the same working copy at the same time.
-- While delegation is in progress, Codex should not edit the implementation files.
-- Inspect the existing diff before delegation so Cursor changes can be distinguished from the user's existing changes.
-
-### Required Cursor report
-
-Require Cursor to report changed files, implementation details, commands, build/test/static-analysis/formatting results, visual changes and screenshots for UI tasks, commands that could not run and why, remaining issues, assumptions, and uncertainties.
-
-### Post-delegation Codex review
-
-Do not accept Cursor's completion report by itself. Check version-control status and the diff for alignment with the Brief, design decisions, unrelated changes, preservation of existing changes, generated or temporary files, agreement with reported verification, and any required checks.
-
-If a problem is found, fix it directly or prepare a focused follow-up Brief and delegate again.
-
-### Work report
-
-When appropriate, report the findings or cause, changes made, key files, verification results, checks that could not run, and remaining issues or caveats.
-<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->
-
 <!-- AI_SKILLS_WPF_CODEX_RULES_START -->
 ## WPF Applicability
 
@@ -86,7 +25,7 @@ Apply only the sections relevant to the request. Do not add unnecessary foundati
 <!-- AI_SKILLS_MCP_SERENA_START -->
 ## MCP: Serena
 
-Use Serena when semantic navigation, symbol definitions or references, safe renames, or bounded symbol-level edits are needed, including when preparing or reviewing an Implementation Brief.
+Use Serena when semantic navigation, symbol definitions or references, safe renames, or bounded symbol-level edits are needed.
 
 - Prefer CodeGraph for repository-wide callers, callees, dependency relationships, and impact analysis when it is indexed.
 - For PowerShell (`.ps1`, `.psm1`, `.psd1`), use Serena as the primary semantic tool. Do not wait for CodeGraph.

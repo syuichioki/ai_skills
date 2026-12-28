@@ -125,19 +125,6 @@
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button x:Name="OpenArtifactButton" Content="成果物を開く" Click="OpenArtifactButton_Click"
-                                Padding="10,3">
-                            <Button.Style>
-                                <Style TargetType="Button">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ShowOpenArtifactButton}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
                         <Button x:Name="CopyButton" Content="コピー" Click="CopyButton_Click"
                                 Padding="10,3"
                                 ToolTip="アシスタントの最終報告をクリップボードにコピーします"

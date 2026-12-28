@@ -29,9 +29,6 @@ if (Get-Command pwsh -ErrorAction SilentlyContinue) {
     Invoke-TestSuite -Name 'Pester (pwsh): scripts\Tests' -Command {
         & pwsh -NoProfile -Command "& { `$r = Invoke-Pester -Path '$repositoryRoot\scripts\Tests' -PassThru; if (`$r.FailedCount -gt 0) { exit 1 } }"
     }
-    Invoke-TestSuite -Name 'Pester (pwsh): delegate-to-cursor\tests' -Command {
-        & pwsh -NoProfile -Command "& { `$r = Invoke-Pester -Path '$repositoryRoot\.codex\skills\delegate-to-cursor\tests' -PassThru; if (`$r.FailedCount -gt 0) { exit 1 } }"
-    }
 }
 else {
     Write-Host 'SKIPPED: pwsh not found' -ForegroundColor Yellow
@@ -41,7 +38,7 @@ else {
 $winPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (Test-Path -LiteralPath $winPs -PathType Leaf) {
     Invoke-TestSuite -Name 'Pester (PS 5.1): SkillManager & SkillCatalog' -Command {
-        & $winPs -NoProfile -NonInteractive -Command "& { `$r1 = Invoke-Pester -Path '$repositoryRoot\.codex\skills\delegate-to-cursor\tests\SkillManager.Tests.ps1' -PassThru; `$r2 = Invoke-Pester -Path '$repositoryRoot\scripts\Tests\SkillCatalog.Tests.ps1' -PassThru; if (`$r1.FailedCount -gt 0 -or `$r2.FailedCount -gt 0) { exit 1 } }"
+        & $winPs -NoProfile -NonInteractive -Command "& { `$r1 = Invoke-Pester -Path '$repositoryRoot\scripts\Tests\SkillManager.Tests.ps1' -PassThru; `$r2 = Invoke-Pester -Path '$repositoryRoot\scripts\Tests\SkillCatalog.Tests.ps1' -PassThru; if (`$r1.FailedCount -gt 0 -or `$r2.FailedCount -gt 0) { exit 1 } }"
     }
 }
 

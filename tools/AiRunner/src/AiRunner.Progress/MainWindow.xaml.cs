@@ -11,14 +11,13 @@ using AiRunner.Shared;
 
 namespace AiRunner.Progress;
 
-/// <summary>Cursor委譲の現在状態と履歴を表示する常時最前面ウィンドウです。</summary>
+/// <summary>外部AI実行の現在状態と履歴を表示する常時最前面ウィンドウです。</summary>
 public partial class MainWindow : Window
 {
     private const double ExpandedWidth = 860;
     private const double ExpandedHeight = 620;
     private const double CompactWidth = 340;
     private const double CompactHeight = 142;
-    private const string DelegateErrorFileName = "delegate-error.txt";
 
     private readonly ProgressViewerOptions _options;
     private readonly ProgressViewModel _viewModel;
@@ -26,8 +25,6 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _elapsedTimer;
     private DispatcherTimer? _closeTimer;
     private readonly TrayIconHost _trayIconHost;
-    private readonly string? _delegateErrorPath;
-    private FileSystemWatcher? _errorWatcher;
     private bool _expanded;
     private bool _closeScheduled;
     private bool _forceShutdown;
@@ -39,14 +36,10 @@ public partial class MainWindow : Window
     public MainWindow(ProgressViewerOptions options)
     {
         _options = options;
-        _delegateErrorPath = string.IsNullOrWhiteSpace(options.ArtifactPath)
-            ? null
-            : Path.Combine(options.ArtifactPath, DelegateErrorFileName);
         _viewModel = new ProgressViewModel(
             options.Title,
             options.ShortTitle,
-            options.WaitingText,
-            !string.IsNullOrWhiteSpace(options.ArtifactPath));
+            options.WaitingText);
         DataContext = _viewModel;
         InitializeComponent();
         _elapsedTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => _viewModel.UpdateElapsed(_stopwatch.Elapsed), Dispatcher);
@@ -55,10 +48,6 @@ public partial class MainWindow : Window
         _trayIconHost.OpenRequested += (_, _) => RestoreFromTray();
         _trayIconHost.ExitConfirmed += (_, _) => _ = ShutdownFromTrayAsync();
         _trayIconHost.WireUp();
-        if (_delegateErrorPath is not null)
-        {
-            StartErrorFileWatch();
-        }
         _ = ReceiveProgressAsync();
     }
 
@@ -87,7 +76,6 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs eventArgs)
     {
         _elapsedTimer.Stop();
-        StopErrorFileWatch();
         _trayIconHost.Dispose();
     }
 
@@ -103,14 +91,6 @@ public partial class MainWindow : Window
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs eventArgs) => Hide();
-
-    private void OpenArtifactButton_Click(object sender, RoutedEventArgs eventArgs)
-    {
-        if (!string.IsNullOrWhiteSpace(_options.ArtifactPath) && Directory.Exists(_options.ArtifactPath))
-        {
-            Process.Start(new ProcessStartInfo("explorer.exe", _options.ArtifactPath) { UseShellExecute = true });
-        }
-    }
 
     private void CopyButton_Click(object sender, RoutedEventArgs eventArgs)
     {
@@ -214,82 +194,6 @@ public partial class MainWindow : Window
     {
         _forceShutdown = true;
         Close();
-    }
-
-    private void StartErrorFileWatch()
-    {
-        if (string.IsNullOrWhiteSpace(_options.ArtifactPath) || _delegateErrorPath is null)
-        {
-            return;
-        }
-        try
-        {
-            if (!Directory.Exists(_options.ArtifactPath))
-            {
-                Directory.CreateDirectory(_options.ArtifactPath);
-            }
-
-            if (File.Exists(_delegateErrorPath))
-            {
-                ApplyDelegateErrorFile();
-            }
-
-            _errorWatcher = new FileSystemWatcher(_options.ArtifactPath)
-            {
-                Filter = DelegateErrorFileName,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                EnableRaisingEvents = true
-            };
-            _errorWatcher.Created += (_, _) => OnDelegateErrorFileChanged();
-            _errorWatcher.Changed += (_, _) => OnDelegateErrorFileChanged();
-        }
-        catch
-        {
-            // 監視できなくても Pipe 経由の終端通知は継続します。
-        }
-    }
-
-    private void StopErrorFileWatch()
-    {
-        if (_errorWatcher is null)
-        {
-            return;
-        }
-
-        _errorWatcher.EnableRaisingEvents = false;
-        _errorWatcher.Dispose();
-        _errorWatcher = null;
-    }
-
-    private void OnDelegateErrorFileChanged()
-    {
-        // FileSystemWatcher はワーカースレッドから来るため UI スレッドへ戻す。
-        _ = Dispatcher.InvokeAsync(ApplyDelegateErrorFile);
-    }
-
-    private void ApplyDelegateErrorFile()
-    {
-        if (_delegateErrorPath is null || !File.Exists(_delegateErrorPath))
-        {
-            return;
-        }
-
-        string? detail = null;
-        try
-        {
-            detail = File.ReadAllText(_delegateErrorPath, new UTF8Encoding(false)).Trim();
-            if (detail.Length > 400)
-            {
-                detail = detail[..400] + "…";
-            }
-        }
-        catch
-        {
-            detail = "delegate-error.txt を読み取れませんでした。";
-        }
-
-        _viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", detail);
-        MaybeScheduleAutoClose();
     }
 
     private async Task ReceiveProgressAsync()

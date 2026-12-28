@@ -1,4 +1,4 @@
-﻿$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
+﻿$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 . (Join-Path $repositoryRoot 'scripts\Private\SkillManager.ps1')
 
 function Get-McpGuidanceBlock {
@@ -21,7 +21,7 @@ Describe 'Skill catalog and state inspection' {
     It '配布対象のSkillとMCPをIDで列挙できる' {
         $packageIds = @($catalog.Packages | ForEach-Object { $_.Id })
         foreach ($expectedId in @(
-            'codex.delegate-to-cursor'
+            'ai.peer-review'
             'codex.modern-web-guidance'
             'codex.wpf-app-design'
             'codex.wpf-polish'
@@ -162,27 +162,27 @@ Describe 'Individual Skill operations' {
         (Get-SkillComponentState -Component (Get-SkillCatalogModel -RepositoryRoot $repositoryRoot).ComponentById['component.codex.wpf-polish'] -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot).State | Should Be 'Changed'
     }
 
-    It 'delegate-to-cursorのアンインストールで空のサブフォルダーまで削除する' {
-        $destinationRoot = Join-Path $TestDrive 'delegate-uninstall'
-        $skillPath = Join-Path $destinationRoot '.codex\skills\delegate-to-cursor'
-        $source = Join-Path $repositoryRoot '.codex\skills\delegate-to-cursor'
+    It 'wpf-app-designのアンインストールで空のサブフォルダーまで削除する' {
+        $destinationRoot = Join-Path $TestDrive 'skill-uninstall'
+        $skillPath = Join-Path $destinationRoot '.codex\skills\wpf-app-design'
+        $source = Join-Path $repositoryRoot '.codex\skills\wpf-app-design'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skillPath) | Out-Null
         Copy-Item -LiteralPath $source -Destination $skillPath -Recurse
         New-Item -ItemType Directory -Path (Join-Path $skillPath 'scripts\empty\nested') -Force | Out-Null
 
-        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -NoBackup
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.wpf-app-design') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -NoBackup
 
         (Test-Path -LiteralPath $skillPath) | Should Be $false
     }
 
     It '再アンインストールで空フォルダーを削除しユーザー追加ファイルを保持する' {
-        $destinationRoot = Join-Path $TestDrive 'delegate-uninstall-retry'
-        $skillPath = Join-Path $destinationRoot '.codex\skills\delegate-to-cursor'
+        $destinationRoot = Join-Path $TestDrive 'skill-uninstall-retry'
+        $skillPath = Join-Path $destinationRoot '.codex\skills\wpf-app-design'
         $localFile = Join-Path $skillPath 'tests\local.txt'
         New-Item -ItemType Directory -Force -Path (Join-Path $skillPath 'scripts\empty'), (Split-Path -Parent $localFile) | Out-Null
         Set-Content -LiteralPath $localFile -Value 'keep this file'
 
-        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.delegate-to-cursor') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -Force -NoBackup
+        Invoke-SkillManagerOperation -Action Uninstall -PackageIds @('codex.wpf-app-design') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target Codex -Force -NoBackup
 
         (Test-Path -LiteralPath (Join-Path $skillPath 'scripts')) | Should Be $false
         (Get-Content -LiteralPath $localFile) | Should Be 'keep this file'
@@ -608,7 +608,7 @@ Describe 'Prerequisite bootstrap planning' {
 
     It 'Prerequisites無しパッケージでも導入計画を空で取得できる' {
         $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot
-        $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds @('codex.delegate-to-cursor') -Catalog $catalog)
+        $prereqs = @(Get-SelectedPackagePrerequisites -PackageIds @('codex.wpf-app-design') -Catalog $catalog)
         $prereqs.Count | Should Be 0
         $plan = @(Get-PrerequisiteInstallPlan -Prerequisites $prereqs)
         $plan.Count | Should Be 0

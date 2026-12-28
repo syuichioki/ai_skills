@@ -12,7 +12,6 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
     private static long s_localSequence = -1;
 
     private readonly string _waitingText;
-    private readonly bool _hasArtifactPath;
     private string _windowTitle;
     private string _compactTitle;
     private string _status = "接続待ち";
@@ -39,18 +38,16 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         : this(
             ProgressViewerOptions.DefaultTitle,
             ProgressViewerOptions.DefaultShortTitle,
-            ProgressViewerOptions.DefaultWaitingText,
-            hasArtifactPath: true)
+            ProgressViewerOptions.DefaultWaitingText)
     {
     }
 
-    /// <summary>表示文言と成果物有無を指定してビューモデルを初期化します。</summary>
-    public ProgressViewModel(string windowTitle, string compactTitle, string waitingText, bool hasArtifactPath)
+    /// <summary>表示文言を指定してビューモデルを初期化します。</summary>
+    public ProgressViewModel(string windowTitle, string compactTitle, string waitingText)
     {
         _windowTitle = windowTitle;
         _compactTitle = compactTitle;
         _waitingText = waitingText;
-        _hasArtifactPath = hasArtifactPath;
         _assistantDisplayText = waitingText;
         _assistantPreviewText = waitingText;
     }
@@ -63,12 +60,6 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
 
     /// <summary>小型表示の見出しです。</summary>
     public string CompactTitle { get => _compactTitle; private set => SetField(ref _compactTitle, value); }
-
-    /// <summary>成果物フォルダがあるかどうかです。</summary>
-    public bool HasArtifactPath => _hasArtifactPath;
-
-    /// <summary>成果物を開くボタンを表示するかどうかです。</summary>
-    public bool ShowOpenArtifactButton => _hasArtifactPath && !ShowCopyButton;
 
     /// <summary>実行状態です。</summary>
     public string Status { get => _status; private set => SetField(ref _status, value); }
@@ -264,7 +255,6 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         AssistantDisplayText = HasAssistantText ? AssistantText : _waitingText;
         AssistantPreviewText = HasAssistantText ? BuildPreview(AssistantText) : _waitingText;
         OnPropertyChanged(nameof(ShowCopyButton));
-        OnPropertyChanged(nameof(ShowOpenArtifactButton));
     }
 
     private static string BuildPreview(string assistantText) =>
@@ -291,7 +281,6 @@ public sealed class ProgressViewModel : INotifyPropertyChanged
         if (propertyName is nameof(AssistantTextCompleted) or nameof(HasAssistantText))
         {
             OnPropertyChanged(nameof(ShowCopyButton));
-            OnPropertyChanged(nameof(ShowOpenArtifactButton));
         }
 
         if (propertyName is nameof(TerminalKind))

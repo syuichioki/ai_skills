@@ -5,14 +5,6 @@
     # Full package/component definitions are loaded by SkillCatalogLoader.ps1.
     PackageFiles = @(
         @{
-            Id = 'codex.delegate-to-cursor'
-            File = 'Catalog/Packages/codex.delegate-to-cursor.psd1'
-            DisplayName = 'Skill: delegate-to-cursor'
-            Description = 'Cursor CLIへ実装作業を委譲'
-            Tool = 'Codex'
-            Components = @('component.common.codex-guidance', 'component.common.cursor-guidance', 'component.codex.delegate-skill', 'component.codex.delegation-guidance', 'component.cursor.delegation-guidance', 'component.ai-runner.tools')
-        }
-        @{
             Id = 'codex.wpf-app-design'
             File = 'Catalog/Packages/codex.wpf-app-design.psd1'
             DisplayName = 'Skill: wpf-app-design'

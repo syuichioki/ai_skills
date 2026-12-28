@@ -1,30 +1,9 @@
 Set-StrictMode -Version Latest
 
-$script:CursorGuidanceStartMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_START -->'
-$script:CursorGuidanceEndMarker = '<!-- AI_SKILLS_CODEX_DELEGATION_MODE_END -->'
-$script:CursorGuidanceHeadingPattern = '(?m)^\s{0,3}#{1,6}\s+Codex委譲モード\s*$'
-$script:CodexCursorDelegationStartMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_START -->'
-$script:CodexCursorDelegationEndMarker = '<!-- AI_SKILLS_CURSOR_DELEGATION_POLICY_END -->'
 $script:WpfCodexGuidanceStartMarker = '<!-- AI_SKILLS_WPF_CODEX_RULES_START -->'
 $script:WpfCodexGuidanceEndMarker = '<!-- AI_SKILLS_WPF_CODEX_RULES_END -->'
 $script:WpfCursorGuidanceStartMarker = '<!-- AI_SKILLS_WPF_CURSOR_RULES_START -->'
 $script:WpfCursorGuidanceEndMarker = '<!-- AI_SKILLS_WPF_CURSOR_RULES_END -->'
-function New-MarkdownLegacySectionPattern {
-    param([Parameter(Mandatory)][string]$HeadingTitlePattern)
-
-    $branches = foreach ($level in 1..6) {
-        $headingHashes = '#' * $level
-        $boundaryParts = foreach ($boundaryLevel in 1..$level) {
-            ('#' * $boundaryLevel) + '(?!\#)'
-        }
-        $boundary = $boundaryParts -join '|'
-        "^[ \t]{0,3}$headingHashes\s+$HeadingTitlePattern\s*`$.*?(?=^[ \t]{0,3}(?:$boundary)\s+|\z)"
-    }
-
-    return '(?ims)(?:' + ($branches -join '|') + ')'
-}
-
-$script:CodexCursorDelegationLegacySectionPattern = New-MarkdownLegacySectionPattern -HeadingTitlePattern '(?:Cursor implementation delegation|Cursor への実装委譲)'
 
 function Get-ManagedGuidanceMergeResult {
     param(
@@ -79,30 +58,6 @@ function Get-ManagedGuidanceMergeResult {
 
     $prefix = if ([string]::IsNullOrWhiteSpace($ExistingContent)) { '' } else { $ExistingContent.TrimEnd() + [Environment]::NewLine + [Environment]::NewLine }
     return [pscustomobject]@{ Action = 'Append'; Content = $prefix + $sourceBlock + [Environment]::NewLine }
-}
-
-function Get-CursorGuidanceMergeResult {
-    param(
-        [Parameter(Mandatory)][string]$SourceContent,
-        [AllowEmptyString()][string]$ExistingContent = '',
-        [bool]$DestinationExists
-    )
-
-    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
-        -StartMarker $script:CursorGuidanceStartMarker -EndMarker $script:CursorGuidanceEndMarker `
-        -LegacySectionPattern $script:CursorGuidanceHeadingPattern -LegacySectionAction Skip
-}
-
-function Get-CodexCursorDelegationGuidanceMergeResult {
-    param(
-        [Parameter(Mandatory)][string]$SourceContent,
-        [AllowEmptyString()][string]$ExistingContent = '',
-        [bool]$DestinationExists
-    )
-
-    return Get-ManagedGuidanceMergeResult -SourceContent $SourceContent -ExistingContent $ExistingContent -DestinationExists $DestinationExists `
-        -StartMarker $script:CodexCursorDelegationStartMarker -EndMarker $script:CodexCursorDelegationEndMarker `
-        -LegacySectionPattern $script:CodexCursorDelegationLegacySectionPattern -LegacySectionAction Replace
 }
 
 function Get-WpfCodexGuidanceMergeResult {

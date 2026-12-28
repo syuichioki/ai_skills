@@ -66,12 +66,12 @@ public sealed class ProgressViewModelTests
     public void ApplyAbnormalFailure_WhenNotTerminal_MarksFailed()
     {
         var viewModel = new ProgressViewModel();
-        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "boom");
+        viewModel.ApplyAbnormalFailure("失敗", "接続が異常終了しました", "boom");
 
         Assert.True(viewModel.IsTerminal);
         Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
         Assert.Equal("失敗", viewModel.Status);
-        Assert.Equal("delegate-error.txt を検出しました", viewModel.CurrentSummary);
+        Assert.Equal("接続が異常終了しました", viewModel.CurrentSummary);
         Assert.Equal("boom", viewModel.Detail);
         Assert.True(viewModel.AssistantTextCompleted);
         Assert.False(viewModel.IsCompletionBlinking);
@@ -83,7 +83,7 @@ public sealed class ProgressViewModelTests
     {
         var viewModel = new ProgressViewModel();
         viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Failed, "失敗", "既存の失敗", "old", true));
-        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "new detail");
+        viewModel.ApplyAbnormalFailure("失敗", "接続が異常終了しました", "new detail");
 
         Assert.Equal(TerminalKind.Failed, viewModel.TerminalKind);
         Assert.Equal("既存の失敗", viewModel.CurrentSummary);
@@ -96,7 +96,7 @@ public sealed class ProgressViewModelTests
     {
         var viewModel = new ProgressViewModel();
         viewModel.ApplyEvent(new ProgressEvent(1, 1, DateTimeOffset.UtcNow, ProgressKind.Completed, "完了", "正常終了", null, true));
-        viewModel.ApplyAbnormalFailure("失敗", "delegate-error.txt を検出しました", "should ignore");
+        viewModel.ApplyAbnormalFailure("失敗", "接続が異常終了しました", "should ignore");
 
         Assert.Equal(TerminalKind.Completed, viewModel.TerminalKind);
         Assert.Equal("正常終了", viewModel.CurrentSummary);
@@ -138,7 +138,7 @@ public sealed class ProgressViewModelTests
         Assert.Single(viewModel.Timeline);
         Assert.Contains("App.xaml を読みました", viewModel.Timeline[0]);
         Assert.DoesNotContain("App.xaml を編集しました", viewModel.Timeline[0]);
-        Assert.Equal("Cursorの説明を待っています", viewModel.AssistantDisplayText);
+        Assert.Equal(ProgressViewerOptions.DefaultWaitingText, viewModel.AssistantDisplayText);
     }
 
     /// <summary>スナップショットからアシスタント本文と完了状態を復元します。</summary>

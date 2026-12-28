@@ -83,7 +83,7 @@ public static class CursorEventFormatter
             return type switch
             {
                 "system" when subtype == "init" => [
-                    (ProgressKind.Start, "開始", "実装委譲を開始しました", GetString(root, "model") ?? "不明なモデル", false)],
+                    (ProgressKind.Start, "開始", "Cursor レビューを開始しました", GetString(root, "model") ?? "不明なモデル", false)],
                 "thinking" => [],
                 "tool_call" => HandleToolCall(root, subtype, state, verboseEvents),
                 "assistant" => ParseAssistant(root, state),

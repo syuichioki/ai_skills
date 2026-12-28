@@ -67,7 +67,7 @@ public sealed class AuthPromptTests
     [Fact]
     public void ProgressViewModel_ExposesLoginButtonWhenAuthPromptApplied()
     {
-        var vm = new ProgressViewModel("Cursor Review", "Cursor Review", "Waiting", hasArtifactPath: false);
+        var vm = new ProgressViewModel("Cursor Review", "Cursor Review", "Waiting");
         Assert.False(vm.HasAuthPrompt);
         Assert.False(vm.ShowLoginButton);
 

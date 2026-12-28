@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 
-if (-not (Get-Command Get-CursorGuidanceMergeResult -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command Get-ManagedGuidanceMergeResult -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'CursorGuidance.ps1')
 }
 if (-not (Get-Command Ensure-SkillPrerequisites -ErrorAction SilentlyContinue)) {

@@ -4,7 +4,6 @@ namespace AiRunner.Progress;
 public sealed record ProgressViewerOptions(
     string PipeName,
     string ControlPipeName,
-    string? ArtifactPath,
     int? AutoCloseSeconds,
     string Title = ProgressViewerOptions.DefaultTitle,
     string ShortTitle = ProgressViewerOptions.DefaultShortTitle,
@@ -12,13 +11,13 @@ public sealed record ProgressViewerOptions(
     string? TrayTitle = null)
 {
     /// <summary>既定のウィンドウタイトルです。</summary>
-    public const string DefaultTitle = "Cursor Implementation Agent";
+    public const string DefaultTitle = "AI Runner Progress";
 
     /// <summary>既定のコンパクト見出しです。</summary>
-    public const string DefaultShortTitle = "Cursor Agent";
+    public const string DefaultShortTitle = "AI Runner";
 
     /// <summary>既定の待機メッセージです。</summary>
-    public const string DefaultWaitingText = "Cursorの説明を待っています";
+    public const string DefaultWaitingText = "AI の応答を待っています";
 
     /// <summary>トレイに表示する実効タイトルです。</summary>
     public string EffectiveTrayTitle => string.IsNullOrWhiteSpace(TrayTitle) ? Title : TrayTitle;
@@ -28,7 +27,6 @@ public sealed record ProgressViewerOptions(
     {
         string? pipeName = null;
         string? controlPipeName = null;
-        string? artifactPath = null;
         int? autoCloseSeconds = null;
         string? title = null;
         string? shortTitle = null;
@@ -42,7 +40,6 @@ public sealed record ProgressViewerOptions(
             {
                 case "--pipe": pipeName = args[index]; break;
                 case "--control-pipe": controlPipeName = args[index]; break;
-                case "--artifact-path": artifactPath = args[index]; break;
                 case "--title": title = args[index]; break;
                 case "--short-title": shortTitle = args[index]; break;
                 case "--waiting-text": waitingText = args[index]; break;
@@ -58,7 +55,6 @@ public sealed record ProgressViewerOptions(
         return new ProgressViewerOptions(
             pipeName ?? throw new ArgumentException("--pipeは必須です。"),
             controlPipeName ?? throw new ArgumentException("--control-pipeは必須です。"),
-            string.IsNullOrWhiteSpace(artifactPath) ? null : artifactPath,
             autoCloseSeconds,
             string.IsNullOrWhiteSpace(title) ? DefaultTitle : title,
             string.IsNullOrWhiteSpace(shortTitle) ? DefaultShortTitle : shortTitle,

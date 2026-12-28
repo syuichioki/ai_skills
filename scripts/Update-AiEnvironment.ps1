@@ -169,18 +169,6 @@ if (-not $SkipSkillSync) {
             }
         }
     }
-
-    # 空の残骸ディレクトリを整理
-    $leftoverDir = Join-Path $destinationRoot '.codex\skills\delegate-to-cursor'
-    if (Test-Path -LiteralPath $leftoverDir -PathType Container) {
-        $fileCount = @(Get-ChildItem -LiteralPath $leftoverDir -Recurse -File -Force).Count
-        if ($fileCount -eq 0) {
-            if ($PSCmdlet.ShouldProcess($leftoverDir, 'Remove empty leftover directory')) {
-                Remove-Item -LiteralPath $leftoverDir -Recurse -Force
-                Write-Host "Removed empty leftover directory: $leftoverDir"
-            }
-        }
-    }
 }
 
 # 4. CodeGraph インデックス同期（リポジトリに .codegraph が存在する場合）

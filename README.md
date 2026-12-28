@@ -3,9 +3,9 @@
 ![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4?logo=windows&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Windows x64** 環境で **Codex / Cursor / Antigravity** のスキル、MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph / Browser Reader）、外部 AI ピアレビュー、および Cursor 実装委譲＆進捗ビューアを一元管理するローカルツールセットです。
+**Windows x64** 環境で **Codex / Cursor / Antigravity** のスキル、MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph / Browser Reader）、および外部 AI ピアレビュー（WPF 進捗ビューア付き）を一元管理するローカルツールセットです。
 
-> A Windows x64 toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), external AI peer reviews, and Cursor delegation with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; external issues and pull requests are not accepted (feel free to fork under the MIT License).
+> A Windows x64 toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), and external AI peer reviews with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; external issues and pull requests are not accepted (feel free to fork under the MIT License).
 
 ## 利用前の注意・免責
 
@@ -29,10 +29,8 @@
   - [WPF スキル群と Modern Web Guidance](#wpf-スキル群と-modern-web-guidance)
   - [MCP 開発ツール](#mcp-開発ツール)
   - [Browser Reader（任意導入）](#browser-reader任意導入)
-  - [Cursor 実装委譲と進捗ビューア](#cursor-実装委譲と進捗ビューア)
 - [セキュリティと権限](#セキュリティと権限)
 - [開発とテスト](#開発とテスト)
-- [既知の制限・今後の予定](#既知の制限今後の予定)
 - [サードパーティ帰属（Attribution）](#サードパーティ帰属attribution)
 - [関連ドキュメント・ライセンス](#関連ドキュメントライセンス)
 
@@ -56,7 +54,7 @@ cd ai_skills
 | OS | Windows x64 |
 | PowerShell | Windows PowerShell 5.1 または PowerShell 7（外部 AI レビュー実行には PowerShell 7 必須） |
 | Git | 必須（`mcp.serena` 導入時は自動導入対象） |
-| .NET | .NET 10 SDK および .NET 10 Windows Desktop Runtime（Cursor 委譲 CLI / WPF 進捗ビューア / 外部 AI レビュー用） |
+| .NET | .NET 10 SDK および .NET 10 Windows Desktop Runtime（外部 AI レビュー CLI / WPF 進捗ビューア用） |
 | Node.js | `mcp.context-mode` v2.2 以降は **24.15.0 以上**、`mcp.codegraph` / `codex.modern-web-guidance` は **22.0.0 以上** |
 | パッケージ管理 | winget（App Installer） |
 
@@ -71,11 +69,10 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 ## 収録パッケージ一覧
 
-カタログ（[scripts/SkillCatalog.psd1](scripts/SkillCatalog.psd1)）に登録されている全 14 パッケージは以下のとおりです。共有資材は選択したパッケージの依存項目として自動処理されます。
+カタログ（[scripts/SkillCatalog.psd1](scripts/SkillCatalog.psd1)）に登録されている全 13 パッケージは以下のとおりです。共有資材は選択したパッケージの依存項目として自動処理されます。
 
 | Package ID | 対象 AI | 種別 | 概要 | 主な前提・備考 |
 |---|---|---|---|---|
-| `codex.delegate-to-cursor` | Codex | 必須 | Cursor CLI へ実装作業を委譲 | .NET 10 SDK / Desktop Runtime |
 | `codex.wpf-app-design` | Codex | 必須 | WPF アプリの設計・基盤構築 | なし |
 | `codex.wpf-polish` | Codex | 必須 | WPF 画面の UI 改善・レビュー | なし |
 | `codex.wpf-polish.visual-check` | Codex | 任意 | WPF 画面の実表示を確認するアドオン | `codex.wpf-polish` 依存 |
@@ -94,7 +91,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 ### 一括同期（必須パッケージ）
 
-次の同期スクリプトは、C# CLI と WPF ビューアを Release 公開してから、カタログ上の**必須パッケージ**（委譲・WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。MCP や任意アドオンを選択的に導入したい場合は後述の `Manage-Skills.ps1` を使用し、`-SkipBootstrap` を付けると前提導入も避けられます。
+次の同期スクリプトは、カタログ上の**必須パッケージ**（WPF・MCP）を利用者プロファイルへ配置します。MCP パッケージを含むため、不足している `uv` / Node.js / Git などは winget（必要に応じて npm）で自動導入されます。任意パッケージ（`ai.peer-review` / `mcp.browser-reader` / `codex.modern-web-guidance` / WPF 視覚確認アドオン）を導入したい場合は後述の `Manage-Skills.ps1` を使用し、`-SkipBootstrap` を付けると前提導入も避けられます（`ai.peer-review` 導入時には `AiRunner.Cli` / `AiRunner.Progress` も自動ビルド・配置されます）。
 
 ```powershell
 .\scripts\Copy-CodexSkills.ps1
@@ -104,9 +101,9 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 配置先の例:
 
-- `%USERPROFILE%\.codex\skills\delegate-to-cursor` / `wpf-*` / `serena` / `context-mode` / `context7` / `codegraph`
-- `%USERPROFILE%\.ai-skills\ai-runner`
-- `%USERPROFILE%\.codex\AGENTS.md` 内の委譲・WPF・MCP ルーティングブロック
+- `%USERPROFILE%\.codex\skills\wpf-*` / `serena` / `context-mode` / `context7` / `codegraph`
+- `%USERPROFILE%\.ai-skills\ai-runner`（`ai.peer-review` 導入時）
+- `%USERPROFILE%\.codex\AGENTS.md` 内の共通・WPF・MCP ルーティングブロック
 - `config/AGENTS.common.md` を元にした共通 AGENTS ルーティングブロック（Codex / Cursor 双方）
 - `%USERPROFILE%\.codex\config.toml` 内の管理対象 `mcp_servers.*`（キー単位マージ）
 - `%USERPROFILE%\.cursor\AGENTS.md` / `skills\` / `rules\`
@@ -117,7 +114,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 既存の同名 Skill、Cursor ルール、ツールは同期前に `%USERPROFILE%\.codex\backups\ai_skills\` へ退避します。Codex と Cursor のグローバル `AGENTS.md` および MCP 設定は全体を上書きせず、管理ブロック / 管理キーだけを追加または更新します。
 
-共通エージェント方針は [config/AGENTS.common.md](config/AGENTS.common.md) で英語管理し、インストーラが `%USERPROFILE%\.codex\AGENTS.md` と `%USERPROFILE%\.cursor\AGENTS.md` の共通管理ブロックへ反映します。指示文は英語、ユーザー向け回答・作業報告・レビュー結果は日本語です。`delegate-to-cursor`、WPF、各 MCP の実行詳細はそれぞれのツール固有ブロックで管理します。
+共通エージェント方針は [config/AGENTS.common.md](config/AGENTS.common.md) で英語管理し、インストーラが `%USERPROFILE%\.codex\AGENTS.md` と `%USERPROFILE%\.cursor\AGENTS.md` の共通管理ブロックへ反映します。指示文は英語、ユーザー向け回答・作業報告・レビュー結果は日本語です。WPF や各 MCP の実行詳細はそれぞれのツール固有ブロックで管理します。
 
 管理状態は、AGENTS の管理ブロックをマーカーと正規化ハッシュで、Skill 本体と Cursor の `.mdc` をファイル構成と SHA-256 で、MCP JSON / TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に `-Force` を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ `-NoBackup` を指定します。
 
@@ -278,56 +275,10 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 
 更新（Reinstall）時はファイルが上書きされるため、Chrome 側で「再読み込み」を押すだけで反映されます。
 
-### Cursor 実装委譲と進捗ビューア
-
-通常の委譲は従来どおり PowerShell スクリプトから起動します。PowerShell は引数互換と終了コードの中継だけを担い、C# CLI（`AiRunner.Cli`）が Cursor JSONL の解析、成果物保存、進捗配信を担当します。
-
-```powershell
-& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Invoke-CursorDelegate.ps1" `
-  -Workspace 'C:\path\to\repository' `
-  -BriefPath "$env:USERPROFILE\.codex\delegations\example\implementation-brief.md"
-```
-
-Git リポジトリでは、既定の `IsolationMode Auto` が専用 worktree 方式を選択します。実行前に primary workspace が clean でない場合は停止し、自動 stash・revert・commit は行いません。Cursor は artifact 配下の `worktree` へ実装し、Cursor 自身の worktree 生成や commit/push は使いません。既存の `-UseWorktree` は互換用に残り、`GitWorktree` として扱われます。`-IsolationMode InPlace` は明示指定時だけ利用してください。
-
-Codex レビュー後の統合は、承認したファイルだけを対象に次の finalizer を実行します。
-
-```powershell
-& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Complete-CursorDelegation.ps1" `
-  -ArtifactPath "$env:USERPROFILE\.codex\delegations\<task-id>" `
-  -AllowedPath @('src/approved-file.cs', 'tests/approved-file.Tests.cs') `
-  -CommitMessage 'codex delegation: <task-id>' `
-  -Approve
-```
-
-これは local checkpoint commit を作成し、SHA を artifact へ記録して primary へ cherry-pick します。統合成功後だけ worktree を削除します。公開時に GitHub 上の履歴を 1 コミットへまとめる場合は、PR の Squash and merge を使用します。失敗・競合・レビュー不合格時は worktree と artifact を保持します。
-
-`-IdleTimeoutSeconds` の既定値は 180 秒です。Cursor から最初の有効な stdout / stderr 出力を受信するまでは設定値の 2 倍（既定 360 秒）を適用し、その後は設定値へ戻します。起動前停滞は `StartupTimeout`、起動後停滞は `Stalled` として artifact へ記録します。
-
-CLI は Codex App の統合端末へ簡潔な進捗を stdout で出力し、同時に小型・常時最前面の WPF ビューアを起動します。ビューアをクリックすると詳細表示へ切り替わります。ビューアを閉じても Cursor 実行は継続し、通常実行の終了コードには影響しません。処理が完了・失敗・キャンセルのいずれかの終端状態になると、ビューアとタスクトレイアイコンは 10 秒後に自動終了します。
-
-テストでは `-ProgressTestMode` を付けます。Cursor の成功・失敗を表示した後、ビューアは 2 秒で閉じます。CLI は最大 10 秒その終了を待ち、Cursor 失敗時はその終了コードを、Cursor 成功かつビューア終了確認失敗時は 70 を返します。成果物の `progress-test-result.json` で、Cursor 結果とビューア終了確認を個別に判定できます。
-
-#### Cursor 権限モード
-
-委譲ラッパーは既定で `trusted` モードです。`--trust --force --sandbox disabled` を Cursor CLI へ渡すため、信頼済みのローカルリポジトリでのみ使用してください。Cursor はファイル変更、ビルド、テストを確認なしで実行できます。
-
-サンドボックスを維持する場合は `-PermissionMode sandboxed` を指定します。このモードは `--trust --force --sandbox enabled` を渡します。
-
-```powershell
-& "$env:USERPROFILE\.codex\skills\delegate-to-cursor\scripts\Invoke-CursorDelegate.ps1" `
-  -Workspace 'C:\path\to\repository' `
-  -BriefPath "$env:USERPROFILE\.codex\delegations\example\implementation-brief.md" `
-  -PermissionMode sandboxed
-```
-
-既存の `-Force` と `-DisableSandbox` は互換性のため利用できます。`-PermissionMode sandboxed` と `-DisableSandbox` は同時に指定できません。
-
 ## セキュリティと権限
 
-本ツールはローカル設定ファイルへのマージ、AI CLI への実行委譲、およびローカルブリッジ経由のブラウザ読取を扱います。脆弱性の報告手順や信頼モデルの詳細は [SECURITY.md](SECURITY.md) を参照してください。
+本ツールはローカル設定ファイルへのマージ、読み取り専用の外部 AI レビュー、およびローカルブリッジ経由のブラウザ読取を扱います。利用上の注意や信頼モデルの詳細は [SECURITY.md](SECURITY.md) を参照してください。
 
-- Cursor 委譲の既定 `trusted` モードは、信頼済みのローカルリポジトリ専用です。
 - Browser Reader は読み取り専用・`127.0.0.1` + 共有トークン + `Origin` 検証・ドメイン許可制で保護されます。
 - API キーやアクセストークンはリポジトリや設定ファイルへ直接書き込まないでください（Cursor `.cursor/mcp.json` 内の平文 GitHub PAT は自動検知してユーザー環境変数へ退避します）。
 
@@ -340,15 +291,8 @@ CLI は Codex App の統合端末へ簡潔な進捗を stdout で出力し、同
 # 個別実行
 dotnet build .\tools\AiRunner\AiRunner.sln
 dotnet test .\tools\AiRunner\AiRunner.sln --no-build
-Invoke-Pester .\.codex\skills\delegate-to-cursor\tests
+Invoke-Pester .\scripts\Tests
 ```
-
-実 Cursor を使う検証の前には `agent --version` と `agent status` を確認してください。読み取り専用の確認には、委譲スクリプトの `-Mode plan` または `-Mode ask` を使えます。
-
-## 既知の制限・今後の予定
-
-- **Cursor 委譲実行の安全なキャンセル機能**: Cursor CLI 側で安全な中断要求・終了コード・成果物整合性の仕様を確認したうえで、WPF ビューアに確認ダイアログ付きの中断要求を追加する予定です（強制終了は行わず、CLI・stdout・`cursor-result.md`・`progress-test-result.json` の結果を一致させる方針）。
-- **Git 以外の VCS（SVN 等）への委譲対応**: 現行の自動ワークツリー隔離・統合は Git リポジトリのみ対応しています。SVN 等の他 VCS への対応は未実装であり、将来的な検討事項です（別チェックアウト＋差分適用、ブランチへの checkpoint commit＋merge、作業コピーの退避・復元などを比較検討予定。自動 revert や未確認の上書きは行わない方針）。
 
 ## サードパーティ帰属（Attribution）
 
