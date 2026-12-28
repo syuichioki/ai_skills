@@ -28,10 +28,10 @@ public sealed class AuthPromptTests
     }
 
     [Theory]
-    [InlineData("Cursor", @"C:\Users\use\AppData\Local\cursor-agent\agent.ps1", true)]
-    [InlineData("Cursor", @"C:\Users\use\AppData\Local\cursor-agent\cursor-agent.ps1", true)]
+    [InlineData("Cursor", @"C:\Users\example\AppData\Local\cursor-agent\agent.ps1", true)]
+    [InlineData("Cursor", @"C:\Users\example\AppData\Local\cursor-agent\cursor-agent.ps1", true)]
     [InlineData("Codex", @"C:\nvm4w\nodejs\codex.ps1", true)]
-    [InlineData("Antigravity", @"C:\Users\use\AppData\Local\agy\bin\agy.exe", true)]
+    [InlineData("Antigravity", @"C:\Users\example\AppData\Local\agy\bin\agy.exe", true)]
     [InlineData("Cursor", @"C:\Windows\System32\cmd.exe", false)]
     [InlineData("Antigravity", @"C:\tmp\evil.exe", false)]
     public void IsAllowedCliExecutable_ValidatesKnownCliNames(string reviewer, string path, bool expected)
@@ -44,7 +44,7 @@ public sealed class AuthPromptTests
     {
         var ps1Info = AuthWindowLauncher.CreateLoginStartInfo(new AuthPromptInfo(
             "Cursor",
-            @"C:\Users\use\AppData\Local\cursor-agent\agent.ps1",
+            @"C:\Users\example\AppData\Local\cursor-agent\agent.ps1",
             "agent login"));
         Assert.True(ps1Info.UseShellExecute);
         Assert.Equal(ProcessWindowStyle.Normal, ps1Info.WindowStyle);
@@ -53,12 +53,12 @@ public sealed class AuthPromptTests
 
         var exeInfo = AuthWindowLauncher.CreateLoginStartInfo(new AuthPromptInfo(
             "Antigravity",
-            @"C:\Users\use\AppData\Local\agy\bin\agy.exe",
+            @"C:\Users\example\AppData\Local\agy\bin\agy.exe",
             "agy acp --login"));
         Assert.True(exeInfo.UseShellExecute);
         Assert.Equal(ProcessWindowStyle.Normal, exeInfo.WindowStyle);
         Assert.Equal("acp --login", exeInfo.Arguments);
-        Assert.Equal("agy acp --login", AuthRequirementDetector.BuildDisplayCommand("Antigravity", @"C:\Users\use\AppData\Local\agy\bin\agy.exe"));
+        Assert.Equal("agy acp --login", AuthRequirementDetector.BuildDisplayCommand("Antigravity", @"C:\Users\example\AppData\Local\agy\bin\agy.exe"));
 
         Assert.Throws<InvalidOperationException>(() =>
             AuthWindowLauncher.CreateLoginStartInfo(new AuthPromptInfo("Cursor", @"C:\Windows\System32\cmd.exe", "cmd login")));
