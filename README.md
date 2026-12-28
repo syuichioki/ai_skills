@@ -5,13 +5,13 @@
 
 **Windows x64** 環境で **Codex / Cursor / Antigravity** のスキル、MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph / Browser Reader）、および外部 AI ピアレビュー（WPF 進捗ビューア付き）を一元管理するローカルツールセットです。
 
-> A Windows x64 toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), and external AI peer reviews with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; external issues and pull requests are not accepted (feel free to fork under the MIT License).
+> A Windows x64 toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), and external AI peer reviews with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; issues are open (no guarantee of response or fix), while external pull requests are not accepted (feel free to fork under the MIT License).
 
 ## 利用前の注意・免責
 
 - **Windows x64 専用**です。Linux / macOS では動作検証を行っていません。
 - **個人および知人向け共有**を目的とした公開リポジトリであり、**現状有姿（AS-IS）・無保証**で提供しています（詳細は [LICENSE](LICENSE) を参照）。
-- **外部からの Issue・Pull Request・サポート依頼は受け付けていません**（GitHub の Issues 機能は無効化しています）。変更やカスタマイズが必要な場合は、MIT License の範囲でご自身で **Fork** してご利用ください（[CONTRIBUTING.md](CONTRIBUTING.md)）。
+- **外部からの Pull Request および個別サポートは受け付けていません**。バグ報告や要望などは GitHub Issues から投稿できますが、返信や対応の保証はありません。変更やカスタマイズが必要な場合は、MIT License の範囲でご自身で **Fork** してご利用ください（[CONTRIBUTING.md](CONTRIBUTING.md)）。
 - 連携する外部 AI CLI や MCP サーバーの仕様変更・バージョン差異により、期待どおり動作しない場合があります。導入時は自動でバックアップを作成しますが、必要に応じて `-WhatIf` や `-SkipBootstrap` を併用してください。
 
 ## 目次
