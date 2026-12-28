@@ -233,6 +233,459 @@ Describe 'Automated Install/Reinstall hygiene hooks' {
             $leaked.Count | Should Be 0
         }
     }
+
+    It 'migrates non-github Cursor server headers and stdio env secrets including Context7 keys' {
+        $destinationRoot = Join-Path $TestDrive 'cursor-multi-secrets'
+        $mcpPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mcpPath) | Out-Null
+        $fakeGh = 'gho_TestDummyOAuthTokenForCursor123'
+        $fakeC7 = 'ctx7sk-TestDummyContext7KeyForCursor456'
+        $initial = @{
+            mcpServers = @{
+                'github-enterprise' = @{
+                    url = 'https://api.example.com/mcp/'
+                    headers = @{ Authorization = "Bearer $fakeGh" }
+                }
+                'context7-custom' = @{
+                    command = 'npx'
+                    args = @('-y', '@upstash/context7-mcp')
+                    env = @{ CONTEXT7_API_KEY = $fakeC7 }
+                }
+            }
+        } | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText($mcpPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-CursorMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-c-multi') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $raw = [IO.File]::ReadAllText($mcpPath)
+            $raw | Should Not Match $fakeGh
+            $raw | Should Not Match $fakeC7
+            $raw | Should Match 'Bearer \$\{env:GITHUB_PERSONAL_ACCESS_TOKEN\}'
+            $raw | Should Match '\$\{env:CONTEXT7_API_KEY\}'
+            $envLookup['GITHUB_PERSONAL_ACCESS_TOKEN'] | Should Be $fakeGh
+            $envLookup['CONTEXT7_API_KEY'] | Should Be $fakeC7
+            ($notices -join "`n") | Should Not Match $fakeGh
+            ($notices -join "`n") | Should Not Match $fakeC7
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'migrates Codex config.toml inline headers, subtable headers, and stdio env without breaking other sections' {
+        $destinationRoot = Join-Path $TestDrive 'codex-secrets'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        $fakeGh1 = 'ghp_TestDummyCodexInline123456'
+        $fakeGh2 = 'github_pat_TestDummyCodexStdio7890'
+        $fakeC7 = 'ctx7sk-TestDummyCodexC7Key123456'
+        $initial = @"
+model = "example-model"
+
+[features]
+hooks = true
+
+[mcp_servers.github_http]
+url = "https://api.githubcopilot.com/mcp/"
+http_headers = { "Authorization" = "Bearer $fakeGh1", "X-Keep" = "1" }
+
+[mcp_servers.context7_sub]
+url = "https://mcp.context7.com/mcp"
+
+[mcp_servers.context7_sub.http_headers]
+CONTEXT7_API_KEY = "$fakeC7"
+
+[mcp_servers.github_stdio]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-github"]
+
+[mcp_servers.github_stdio.env]
+CUSTOM_GH_TOKEN = "$fakeGh2"
+
+[mcp_servers.serena]
+command = "uvx"
+"@
+        [IO.File]::WriteAllText($tomlPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-CodexMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-codex') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $raw = [IO.File]::ReadAllText($tomlPath)
+            $raw | Should Not Match $fakeGh1
+            $raw | Should Not Match $fakeGh2
+            $raw | Should Not Match $fakeC7
+            $raw | Should Match 'bearer_token_env_var = "GITHUB_PERSONAL_ACCESS_TOKEN"'
+            $raw | Should Match '"X-Keep" = "1"|X-Keep = "1"'
+            $raw | Should Match 'env_http_headers = \{ CONTEXT7_API_KEY = "CONTEXT7_API_KEY" \}'
+            $raw | Should Match 'env_vars = \["CUSTOM_GH_TOKEN"\]'
+            $raw | Should Not Match '\[mcp_servers\.context7_sub\.http_headers\]'
+            $raw | Should Not Match '\[mcp_servers\.github_stdio\.env\]'
+            $raw | Should Match '\[features\]'
+            $raw | Should Match '\[mcp_servers\.serena\]'
+            $envLookup['GITHUB_PERSONAL_ACCESS_TOKEN'] | Should Be $fakeGh1
+            $envLookup['CONTEXT7_API_KEY'] | Should Be $fakeC7
+            $envLookup['CUSTOM_GH_TOKEN'] | Should Be $fakeGh2
+            ($notices -join "`n") | Should Not Match "$fakeGh1|$fakeGh2|$fakeC7"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'removes migrated stdio env keys in Antigravity while preserving HTTP headers with a warning' {
+        $destinationRoot = Join-Path $TestDrive 'antigravity-secrets'
+        $mcpPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mcpPath) | Out-Null
+        $fakeStdio = 'ghp_TestDummyAgStdio123456789'
+        $fakeHttp = 'ghp_TestDummyAgHttp987654321'
+        $initial = @{
+            mcpServers = @{
+                github_stdio = @{
+                    command = 'npx'
+                    args = @('-y', '@modelcontextprotocol/server-github')
+                    env = @{ GITHUB_PERSONAL_ACCESS_TOKEN = $fakeStdio }
+                }
+                empty_env_server = @{
+                    command = 'node'
+                    env = @{}
+                }
+                github_http = @{
+                    serverUrl = 'https://api.githubcopilot.com/mcp/'
+                    headers = @{ Authorization = "Bearer $fakeHttp" }
+                }
+            }
+        } | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText($mcpPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-AntigravityMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-ag') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $parsed = Get-Content -Raw -LiteralPath $mcpPath | ConvertFrom-Json
+            ($parsed.mcpServers.github_stdio.PSObject.Properties.Name -contains 'env') | Should Be $false
+            ($parsed.mcpServers.empty_env_server.PSObject.Properties.Name -contains 'env') | Should Be $true
+            $parsed.mcpServers.github_http.headers.Authorization | Should Be "Bearer $fakeHttp"
+            $envLookup['GITHUB_PERSONAL_ACCESS_TOKEN'] | Should Be $fakeStdio
+            ($notices -join "`n") | Should Match '非対応'
+            ($notices -join "`n") | Should Not Match "$fakeStdio|$fakeHttp"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'never copies Codex or Antigravity configs containing generic plaintext secrets into persistent backup' {
+        $destinationRoot = Join-Path $TestDrive 'generic-no-backup'
+        $codexPath = Join-Path $destinationRoot '.codex\config.toml'
+        $agPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $codexPath), (Split-Path -Parent $agPath) | Out-Null
+        $fakeAnthropic = 'sk-ant-TestDummySecretKeyValue123456'
+        [IO.File]::WriteAllText($codexPath, "[mcp_servers.custom]`napi_key = `"$fakeAnthropic`"`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($agPath, (@{ mcpServers = @{ custom = @{ env = @{ ANTHROPIC_API_KEY = $fakeAnthropic } } } } | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+
+        $bkpRoot = Join-Path $TestDrive 'bkp-generic'
+        $bkpCtx = @{}
+        Backup-SkillPath -Path $codexPath -DestinationRoot $destinationRoot -BackupRoot $bkpRoot -Context $bkpCtx
+        Backup-SkillPath -Path $agPath -DestinationRoot $destinationRoot -BackupRoot $bkpRoot -Context $bkpCtx
+
+        (Test-Path -LiteralPath $bkpRoot) | Should Be $false
+    }
+
+    It 'refuses to overwrite an existing user environment variable with a different token value' {
+        $destinationRoot = Join-Path $TestDrive 'env-conflict'
+        $mcpPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mcpPath) | Out-Null
+        $existingSecret = 'ghp_ExistingDifferentTokenValue111'
+        $newSecret = 'ghp_NewConflictingTokenValue222'
+        [IO.File]::WriteAllText($mcpPath, (@{ mcpServers = @{ github = @{ headers = @{ Authorization = "Bearer $newSecret" } } } } | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{ GITHUB_PERSONAL_ACCESS_TOKEN = $existingSecret }
+            $changed = Protect-CursorMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-conflict') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $false
+            [IO.File]::ReadAllText($mcpPath) | Should Match $newSecret
+            $envLookup['GITHUB_PERSONAL_ACCESS_TOKEN'] | Should Be $existingSecret
+            ($notices -join "`n") | Should Match '異なる値'
+            ($notices -join "`n") | Should Not Match "$existingSecret|$newSecret"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'runs secret protection in Update-AiEnvironment even with -SkipSkillSync and respects -WhatIf' {
+        $destinationRoot = Join-Path $TestDrive 'update-skip-sync-secret'
+        $mcpPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mcpPath) | Out-Null
+        $fakeToken = 'ghp_TestDummyUpdateSkipSyncToken333'
+        [IO.File]::WriteAllText($mcpPath, (@{ mcpServers = @{ github = @{ headers = @{ Authorization = "Bearer $fakeToken" } } } } | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+
+        $updateScript = Join-Path $repositoryRoot 'scripts\Update-AiEnvironment.ps1'
+        $outWhatIf = (& $updateScript -DestinationRoot $destinationRoot -SkipCliUpdate -SkipSkillSync -WhatIf -NonInteractive 6>&1 | Out-String)
+        $outWhatIf | Should Not Match $fakeToken
+        [IO.File]::ReadAllText($mcpPath) | Should Match $fakeToken
+
+        $outRun = (& $updateScript -DestinationRoot $destinationRoot -SkipCliUpdate -SkipSkillSync -NonInteractive 6>&1 | Out-String)
+        $outRun | Should Not Match $fakeToken
+        $outRun | Should Match '非実プロファイル'
+    }
+
+    It 'handles Codex single-line subtables, inline env, and multiline/object env_vars without losing entries' {
+        $destinationRoot = Join-Path $TestDrive 'codex-edge-cases'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        $fakeSingleEnv = 'ghp_TestDummySingleLineEnv111111'
+        $fakeSingleHdr = 'ctx7sk-TestDummySingleLineHdr22222'
+        $fakeInlineEnv = 'gho_TestDummyInlineEnv33333333'
+        $initial = @"
+[mcp_servers.inline_env_srv]
+env = { "INLINE_GH_TOKEN" = "$fakeInlineEnv", "KEEP_FLAG" = "1" }
+env_vars = [
+  "EXISTING_STR",
+  { name = "REMOTE_TOKEN", source = "remote" }
+]
+
+[mcp_servers.single_sub_env.env]
+SUB_GH_TOKEN = "$fakeSingleEnv"
+
+[mcp_servers.single_sub_hdr.http_headers]
+CONTEXT7_API_KEY = "$fakeSingleHdr"
+"@
+        [IO.File]::WriteAllText($tomlPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-CodexMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-codex-edge') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $raw = [IO.File]::ReadAllText($tomlPath)
+            $raw | Should Not Match "$fakeSingleEnv|$fakeSingleHdr|$fakeInlineEnv"
+            $raw | Should Match 'env = \{ "KEEP_FLAG" = "1" \}'
+            $raw | Should Match '"EXISTING_STR"'
+            $raw | Should Match '\{\s*name\s*=\s*"REMOTE_TOKEN",\s*source\s*=\s*"remote"\s*\}'
+            $raw | Should Match '"INLINE_GH_TOKEN"'
+            $raw | Should Match 'env_vars = \["SUB_GH_TOKEN"\]'
+            $raw | Should Match 'env_http_headers = \{ CONTEXT7_API_KEY = "CONTEXT7_API_KEY" \}'
+            $raw | Should Not Match '\[mcp_servers\.single_sub_env\.env\]'
+            $raw | Should Not Match '\[mcp_servers\.single_sub_hdr\.http_headers\]'
+            ([regex]::Matches($raw, '(?m)^\s*env_vars\s*=')).Count | Should Be 2
+            $envLookup['INLINE_GH_TOKEN'] | Should Be $fakeInlineEnv
+            $envLookup['SUB_GH_TOKEN'] | Should Be $fakeSingleEnv
+            $envLookup['CONTEXT7_API_KEY'] | Should Be $fakeSingleHdr
+            ($notices -join "`n") | Should Not Match "$fakeSingleEnv|$fakeSingleHdr|$fakeInlineEnv"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'preserves Codex [[array of tables]] blocks, migrates bearer_token, and handles trailing TOML comments' {
+        $destinationRoot = Join-Path $TestDrive 'codex-aot-bearer-comments'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        $fakeGh = 'ghp_TestDummyBearerGhToken111111'
+        $fakeC7 = 'ctx7sk-TestDummyBearerC7Token222222'
+        $fakeCommentEnv = 'ghu_TestDummyEnvComment5555555'
+        $initial = @"
+[mcp_servers.bearer_gh]
+url = "https://api.githubcopilot.com/mcp/"
+bearer_token = "$fakeGh" # legacy field
+
+[mcp_servers.bearer_c7]
+url = "https://mcp.context7.com/mcp"
+bearer_token = "$fakeC7" # context7 legacy field
+
+[mcp_servers.commented_inline]
+url = "https://example.com/mcp"
+http_headers = { "Authorization" = "Bearer $fakeGh" } # inline comment
+env = { "COMMENT_ENV_TOK" = "$fakeCommentEnv" } # env inline comment
+
+[mcp_servers.sub_before_hooks.http_headers]
+Authorization = "Bearer $fakeGh" # header comment
+
+[[hooks.PreToolUse]]
+matcher = "Bash"
+command = "echo first"
+
+[[hooks.PreToolUse]]
+matcher = "Read"
+command = "echo second"
+"@
+        [IO.File]::WriteAllText($tomlPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-CodexMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-codex-aot') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $raw = [IO.File]::ReadAllText($tomlPath)
+            $raw | Should Not Match "$fakeGh|$fakeC7|$fakeCommentEnv"
+            $raw | Should Not Match '(?m)^\s*bearer_token\s*='
+            ([regex]::Matches($raw, '(?m)^\s*\[\[hooks\.PreToolUse\]\]\s*$')).Count | Should Be 2
+            $raw | Should Match 'command = "echo first"'
+            $raw | Should Match 'command = "echo second"'
+            $raw | Should Not Match '\[mcp_servers\.sub_before_hooks\.http_headers\]'
+            $raw | Should Match '\[mcp_servers\.sub_before_hooks\]'
+            $hooksPos = $raw.IndexOf('[[hooks.PreToolUse]]')
+            $subParentPos = $raw.IndexOf('[mcp_servers.sub_before_hooks]')
+            ($subParentPos -gt $hooksPos) | Should Be $true
+            $raw | Should Match 'env_vars = \["COMMENT_ENV_TOK"\]'
+            $envLookup['GITHUB_PERSONAL_ACCESS_TOKEN'] | Should Be $fakeGh
+            $envLookup['CONTEXT7_API_KEY'] | Should Be $fakeC7
+            $envLookup['COMMENT_ENV_TOK'] | Should Be $fakeCommentEnv
+            ($notices -join "`n") | Should Not Match "$fakeGh|$fakeC7|$fakeCommentEnv"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'preserves TOML multiline strings and nested arrays and keeps unparsed subtable lines' {
+        $destinationRoot = Join-Path $TestDrive 'codex-multiline-unparsed'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        $fakeGh = 'ghp_TestDummyMultilineToken111111'
+        $fakeC7 = 'ctx7sk-TestDummyUnparsedHdr222222'
+        $fakeExtra = 'sk-ant-TestDummyUnparsedSecret33333'
+        $initial = @"
+developer_instructions = """
+Keep this header-like line:
+[not_a_table]
+[[not_an_array_table]]
+"""
+
+matrix = [
+  [1, 2]
+]
+
+[mcp_servers.sub_env_keep.env]
+SUB_GH_TOKEN = "$fakeGh"
+extra.nested = "$fakeExtra"
+
+[mcp_servers.sub_hdr_keep.http_headers]
+CONTEXT7_API_KEY = "$fakeC7"
+x.custom = "keep-me"
+"@
+        [IO.File]::WriteAllText($tomlPath, $initial, [Text.UTF8Encoding]::new($false))
+
+        $blocks = @(Get-TomlBlockList -Content $initial)
+        @($blocks | Where-Object { $_.Name -eq 'not_a_table' -or $_.Name -eq 'not_an_array_table' }).Count | Should Be 0
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $envLookup = @{}
+            $changed = Protect-CodexMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-codex-multi') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $envLookup -Notices $notices
+            $changed | Should Be $true
+            $raw = [IO.File]::ReadAllText($tomlPath)
+            $raw | Should Not Match $fakeGh
+            $raw | Should Not Match $fakeC7
+            $raw | Should Match '\[not_a_table\]'
+            $raw | Should Match '\[\[not_an_array_table\]\]'
+            $raw | Should Match '  \[1, 2\]'
+            $raw | Should Match '\[mcp_servers\.sub_env_keep\.env\]'
+            $raw | Should Match 'extra\.nested = "'
+            $raw | Should Match '\[mcp_servers\.sub_hdr_keep\.http_headers\]'
+            $raw | Should Match 'x\.custom = "keep-me"'
+            ($notices -join "`n") | Should Match '自動退避対象外'
+            ($notices -join "`n") | Should Not Match "$fakeGh|$fakeC7|$fakeExtra"
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
+
+    It 'continues safely with a warning when Cursor or Antigravity MCP JSON is malformed' {
+        $destinationRoot = Join-Path $TestDrive 'malformed-mcp-json'
+        $cursorPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        $agPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cursorPath), (Split-Path -Parent $agPath) | Out-Null
+        $fakeGh = 'ghp_TestDummyMalformedJsonToken111'
+        # PS 5.1 と PS 7 の両方で確実に解析失敗する不正 JSON（末尾閉じ括弧欠落）
+        $brokenJson = "{`n  `"mcpServers`": { `"github`": { `"headers`": { `"Authorization`": `"Bearer $fakeGh`" } }`n"
+        [IO.File]::WriteAllText($cursorPath, $brokenJson, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($agPath, $brokenJson, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $changed = Protect-McpPlaintextSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-bad-json') -BackupContext @{} -Targets @('Cursor', 'Antigravity') -SkipEnvironmentWrite -ExistingEnvLookup @{} -Notices $notices
+            $changed | Should Be $false
+            ($notices -join "`n") | Should Match '\.cursor/mcp\.json の JSON を解析できなかった'
+            ($notices -join "`n") | Should Match '\.gemini/config/mcp_config\.json の JSON を解析できなかった'
+            ($notices -join "`n") | Should Not Match $fakeGh
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+
+        $updateScript = Join-Path $repositoryRoot 'scripts\Update-AiEnvironment.ps1'
+        $outRun = (& $updateScript -DestinationRoot $destinationRoot -SkipCliUpdate -SkipSkillSync -NonInteractive 6>&1 | Out-String)
+        $outRun | Should Match 'JSON を解析できなかった'
+        $outRun | Should Match 'Health Checks'
+        $outRun | Should Match 'Invalid JSON detected in \.cursor\\mcp\.json'
+        $outRun | Should Not Match $fakeGh
+    }
+
+    It 'warns when Cursor or Antigravity keeps plaintext secrets outside headers and env' {
+        $destinationRoot = Join-Path $TestDrive 'json-outside-fields'
+        $cursorPath = Join-Path $destinationRoot '.cursor\mcp.json'
+        $agPath = Join-Path $destinationRoot '.gemini\config\mcp_config.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cursorPath), (Split-Path -Parent $agPath) | Out-Null
+        $fakeCursorUrl = 'ghp_TestDummyCursorUrlSecret11111'
+        $fakeCursorHdr = 'ctx7sk-TestDummyCursorHdrSecret2222'
+        $fakeAgArgs = 'ctx7sk-TestDummyAgArgsSecret333333'
+        $cursorJson = @{
+            mcpServers = @{
+                svc = @{
+                    url = "https://example.com/mcp?token=$fakeCursorUrl"
+                    headers = @{ CONTEXT7_API_KEY = $fakeCursorHdr }
+                }
+            }
+        } | ConvertTo-Json -Depth 10
+        $agJson = @{
+            mcpServers = @{
+                svc = @{
+                    command = 'npx'
+                    args = @('--api-key', $fakeAgArgs)
+                }
+            }
+        } | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText($cursorPath, $cursorJson, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($agPath, $agJson, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $cursorNotices = [Collections.Generic.List[string]]::new()
+            $cursorEnv = @{}
+            $cursorChanged = Protect-CursorMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-c-out') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $cursorEnv -Notices $cursorNotices
+            $cursorChanged | Should Be $true
+            ($cursorNotices -join "`n") | Should Match '自動退避対象外'
+            ($cursorNotices -join "`n") | Should Not Match "$fakeCursorUrl|$fakeCursorHdr"
+
+            $agNotices = [Collections.Generic.List[string]]::new()
+            $agChanged = Protect-AntigravityMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-ag-out') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup @{} -Notices $agNotices
+            $agChanged | Should Be $false
+            ($agNotices -join "`n") | Should Match '自動退避対象外'
+            ($agNotices -join "`n") | Should Not Match $fakeAgArgs
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
 }
 
 Describe 'Update-AiEnvironment script contract' {

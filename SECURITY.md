@@ -22,5 +22,10 @@
 ### 2. 秘密情報・API キーの取り扱い
 
 - API キーやアクセストークン（`CONTEXT7_API_KEY`、`GITHUB_PERSONAL_ACCESS_TOKEN` など）は、リポジトリや追跡対象ファイルへ**絶対に直接記述しないでください**。
-- `Manage-Skills.ps1` / `Update-AiEnvironment.ps1` は、`.cursor/mcp.json` に平文の GitHub PAT を検出した場合、値を画面やログへ表示せずユーザー環境変数 `GITHUB_PERSONAL_ACCESS_TOKEN` へ退避し、`${env:GITHUB_PERSONAL_ACCESS_TOKEN}` 参照へ書き換えます。
+- `Manage-Skills.ps1` / `Update-AiEnvironment.ps1` は、**Cursor (`.cursor/mcp.json`) / Codex (`.codex/config.toml`) / Antigravity (`.gemini/config/mcp_config.json`)** に平文の GitHub PAT 全種（`ghp_` / `github_pat_` / `gho_` / `ghu_` / `ghs_` / `ghr_`）や Context7 API キー（`ctx7sk-*`）を検出した場合、値を画面やログへ表示せずユーザー環境変数へ退避します。
+  - **Cursor**: `headers` / `env` を `${env:<VAR>}` 参照へ置換します。
+  - **Codex**: HTTP `Authorization` を `bearer_token_env_var`、カスタムヘッダーを `env_http_headers`、stdio `env` を `env_vars` へ変換します。
+  - **Antigravity**: stdio `env` は退避後に平文キー自体を削除（OS 環境変数を継承）します。HTTP `headers` は `${env:...}` 展開に非対応のため自動置換せず保持し、警告通知のみ行います（公式 OAuth 連携または stdio＋OS 環境変数方式への移行を推奨）。
+  - 既存のユーザー環境変数に異なる値が設定されている場合は、無断上書き・削除せず警告を出してスキップします。
+  - 上記に加えて汎用 API キー等の高信頼平文シークレット（`sk-ant-*`、`sk-proj-*`、`AKIA...`、`xoxb-*` 等）を検出した 3 ファイルは、永続バックアップ（`%USERPROFILE%\.codex\backups\ai_skills\`）へコピーしません。
 - 認証情報を含むログを外部へ共有する場合は、必ず事前にマスクしてください。

@@ -161,7 +161,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 - **Reinstall 時の CLI 最新化**: `context-mode`、`@colbymchenry/codegraph`、`uv`（＋ `serena-agent`）を自動更新（稼働中プロセスによるファイルロック時は強制終了せず警告として残件表示）
 - **旧 Cursor フック自動除去**: `mcp.context-mode` 導入・再導入時に `.cursor/hooks.json` から廃止済みの `context-mode hook cursor` を自動削除
 - **Codex CodeGraph フック自動追加**: `mcp.codegraph` 導入・再導入時に `.codex/hooks.json` へ `codegraph.cmd prompt-hook`（`UserPromptSubmit`）を冪等に追加（初回のみターミナルから Codex CLI（`codex`）を起動して `/hooks` で承認が必要。承認状態は `~/.codex/config.toml` 経由でアプリ版にも反映）
-- **Cursor GitHub PAT 自動保護**: `.cursor/mcp.json` に平文の GitHub PAT が含まれる場合、値を表示せずユーザー環境変数 `GITHUB_PERSONAL_ACCESS_TOKEN` へ退避して `${env:GITHUB_PERSONAL_ACCESS_TOKEN}` 参照へ書き換え
+- **MCP 平文シークレット自動保護（Cursor / Codex / Antigravity）**: GitHub PAT 全種（`ghp_` / `github_pat_` / `gho_` / `ghu_` / `ghs_` / `ghr_`）および Context7 キー（`ctx7sk-*`）を検出し、値を表示せずユーザー環境変数へ退避。クライアント仕様に合わせて Cursor は `${env:...}`、Codex は `bearer_token_env_var` / `env_http_headers` / `env_vars`、Antigravity stdio `env` はキー削除へ変換します（Antigravity HTTP `headers` は `${env:...}` 非対応のため非破壊で警告のみ）。さらに汎用 API キーを含む平文シークレットを検出した 3 ファイルは永続バックアップへコピーしません。
 - **Context Mode Codex セットアップ連携**: 実プロファイルかつ Node.js `>= 24.15.0` のとき、`context-mode setup --yes --agents codex` を実行して接続・フックを検証
 
 他の PC への展開や日常の一括更新には、ルートの **`Update-AiEnvironment.bat`**（または `.\scripts\Update-AiEnvironment.ps1`）を実行できます。Node.js 24 確認、CLI / MCP / Skill 一括更新、導入済みパッケージ自動再同期、CodeGraph 索引同期、ヘルスチェックまでを 1 コマンドで行います。
@@ -280,7 +280,7 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 本ツールはローカル設定ファイルへのマージ、読み取り専用の外部 AI レビュー、およびローカルブリッジ経由のブラウザ読取を扱います。利用上の注意や信頼モデルの詳細は [SECURITY.md](SECURITY.md) を参照してください。
 
 - Browser Reader は読み取り専用・`127.0.0.1` + 共有トークン + `Origin` 検証・ドメイン許可制で保護されます。
-- API キーやアクセストークンはリポジトリや設定ファイルへ直接書き込まないでください（Cursor `.cursor/mcp.json` 内の平文 GitHub PAT は自動検知してユーザー環境変数へ退避します）。
+- API キーやアクセストークンはリポジトリや設定ファイルへ直接書き込まないでください（Cursor / Codex / Antigravity の MCP 設定内の平文 GitHub PAT・Context7 キーは自動退避し、汎用 API キー含む平文入り設定の永続バックアップを抑止します）。
 
 ## 開発とテスト
 

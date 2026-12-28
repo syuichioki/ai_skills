@@ -171,6 +171,31 @@ if (-not $SkipSkillSync) {
     }
 }
 
+# 3.5. 3クライアント（Cursor / Codex / Antigravity）の MCP 設定内の平文シークレットを自動保護（-SkipSkillSync でも実行）
+$secretTx = New-SkillTransaction -DestinationRoot $destinationRoot
+$secretCommitted = $false
+$secretRolledBack = $false
+try {
+    [void](Protect-McpPlaintextSecrets -DestinationRoot $destinationRoot -Transaction $secretTx -BackupRoot $backupRoot -BackupContext $backupContext -Targets @('Cursor', 'Codex', 'Antigravity') -NoBackup:$NoBackup -Notices $notices)
+    $secretCommitted = $true
+}
+catch {
+    $rollbackErrors = @(Restore-SkillTransaction -Transaction $secretTx)
+    if ($rollbackErrors.Count -eq 0) {
+        $secretRolledBack = $true
+        throw
+    }
+    $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+    $safeErr = Format-RedactedSecretText -Text $_.Exception.Message
+    $safeRollbackDetails = Format-RedactedSecretText -Text $rollbackDetails
+    throw "平文シークレット保護に失敗しました: $safeErr ロールバックにも失敗したため確認してください: $($secretTx.Root) ($safeRollbackDetails)"
+}
+finally {
+    if ($secretCommitted -or $secretRolledBack) {
+        Remove-SkillTransaction -Transaction $secretTx
+    }
+}
+
 # 4. CodeGraph インデックス同期（リポジトリに .codegraph が存在する場合）
 $codegraphDir = Join-Path $repositoryRoot '.codegraph'
 if ((Test-Path -LiteralPath $codegraphDir -PathType Container) -and (Test-SkillCommandAvailable -CommandName 'codegraph')) {
@@ -204,7 +229,8 @@ foreach ($relJson in @('.gemini\config\mcp_config.json', '.cursor\mcp.json', '.c
         Write-Host ("  OK JSON: {0}" -f $relJson) -ForegroundColor Green
     }
     catch {
-        $msg = "Invalid JSON detected in ${relJson}: $($_.Exception.Message)"
+        $safeErr = Format-RedactedSecretText -Text $_.Exception.Message
+        $msg = "Invalid JSON detected in ${relJson}: $safeErr"
         Write-Host "  $msg" -ForegroundColor Red
         $notices.Add($msg)
     }
@@ -223,7 +249,7 @@ elseif ($null -ne $activeNodeVer -and $activeNodeVer -lt $requiredNode) {
 
 if (-not $WhatIfPreference) {
     try {
-        $res = Invoke-WebRequest -Uri 'https://mcp.context7.com/mcp' -Method Options -TimeoutSec 10 -ErrorAction Stop
+        $res = Invoke-WebRequest -Uri 'https://mcp.context7.com/mcp' -Method Options -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
         Write-Host ("  OK Context7 Remote MCP reachable (HTTP {0})" -f $res.StatusCode) -ForegroundColor Green
     }
     catch {

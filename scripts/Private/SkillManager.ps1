@@ -21,6 +21,9 @@ if (-not (Get-Command New-SkillConsoleRenderer -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command Initialize-BrowserReaderRuntime -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'BrowserReaderSetup.ps1')
 }
+if (-not (Get-Command Protect-McpPlaintextSecrets -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'SecretProtection.ps1')
+}
 . (Join-Path $PSScriptRoot '../../tools/AiPeerReview/ReviewSettings.ps1')
 . (Join-Path $PSScriptRoot 'AiPeerReviewBootstrap.ps1')
 
@@ -466,25 +469,12 @@ function Resolve-SkillPackageOperationPlan {
     return @(Get-SkillPackageUninstallPlan -PackageIds $PackageIds -Catalog $Catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot)
 }
 
-function Test-PathContainsPlaintextGitHubPat {
-    param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    if (-not $Path.EndsWith('\.cursor\mcp.json', [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    try {
-        $raw = [IO.File]::ReadAllText($Path)
-        return ($raw -match '(?:ghp_|github_pat_)\S+')
-    }
-    catch {
-        return $false
-    }
-}
-
 function Backup-SkillPath {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$DestinationRoot, [Parameter(Mandatory)][string]$BackupRoot, [Parameter(Mandatory)][hashtable]$Context, [switch]$NoBackup)
     if ($NoBackup -or -not (Test-Path -LiteralPath $Path) -or $Context.ContainsKey($Path)) { return }
-    if (Test-PathContainsPlaintextGitHubPat -Path $Path) {
-        # 平文の GitHub PAT を永続バックアップへ複製しない（ロールバックは一時スナップショットで担保する）。
-        Write-Host "  Skip persistent backup for $Path (plaintext GitHub PAT detected)" -ForegroundColor Yellow
+    if (Test-PathContainsPlaintextSecret -Path $Path) {
+        # 平文シークレットを永続バックアップへ複製しない（ロールバックは一時スナップショットで担保する）。
+        Write-Host "  Skip persistent backup for $Path (plaintext secret detected)" -ForegroundColor Yellow
         $Context[$Path] = $true
         return
     }
@@ -1044,64 +1034,6 @@ function Test-CodexCodeGraphInstalled {
     return ($state.State -ne 'NotInstalled')
 }
 
-function Protect-CursorGitHubMcpToken {
-    [CmdletBinding(SupportsShouldProcess)]
-    param(
-        [Parameter(Mandatory)][string]$DestinationRoot,
-        [Parameter(Mandatory)]$Transaction,
-        [Parameter(Mandatory)][string]$BackupRoot,
-        [Parameter(Mandatory)][hashtable]$BackupContext,
-        [switch]$NoBackup,
-        [switch]$SkipEnvironmentWrite,
-        [AllowNull()][Collections.Generic.List[string]]$Notices = $null
-    )
-
-    $mcpPath = Join-Path $DestinationRoot '.cursor\mcp.json'
-    if (-not (Test-Path -LiteralPath $mcpPath -PathType Leaf)) { return $false }
-
-    $doc = ConvertFrom-JsonHashtable -Json ([IO.File]::ReadAllText($mcpPath))
-    if (-not $doc.ContainsKey('mcpServers') -or -not ($doc['mcpServers'] -is [hashtable])) { return $false }
-    if (-not $doc['mcpServers'].ContainsKey('github') -or -not ($doc['mcpServers']['github'] -is [hashtable])) { return $false }
-    $github = $doc['mcpServers']['github']
-    if (-not $github.ContainsKey('headers') -or -not ($github['headers'] -is [hashtable])) { return $false }
-    if (-not $github['headers'].ContainsKey('Authorization')) { return $false }
-
-    $authValue = [string]$github['headers']['Authorization']
-    if ($authValue -match '\$\{env:GITHUB_PERSONAL_ACCESS_TOKEN\}') { return $false }
-
-    $tokenMatch = [regex]::Match($authValue, '^\s*(?:Bearer\s+)?((?:ghp_|github_pat_)\S+)\s*$')
-    if (-not $tokenMatch.Success) { return $false }
-
-    $isRealProfile = Test-IsRealUserProfileRoot -DestinationRoot $DestinationRoot
-    if (-not $isRealProfile -and -not $SkipEnvironmentWrite) {
-        # 非実プロファイル（-DestinationRoot 指定時）では環境変数へ退避できないため、平文を消さずに警告だけ出す。
-        $skipMsg = '非実プロファイル（-DestinationRoot）のため .cursor/mcp.json の平文 GitHub PAT 退避をスキップしました（トークンは保持）'
-        Write-Host "  $skipMsg" -ForegroundColor Yellow
-        if ($null -ne $Notices) { $Notices.Add($skipMsg) }
-        return $false
-    }
-
-    if (-not $PSCmdlet.ShouldProcess($mcpPath, 'Migrate plaintext GitHub PAT to GITHUB_PERSONAL_ACCESS_TOKEN env var')) {
-        return $false
-    }
-
-    $token = $tokenMatch.Groups[1].Value
-    if ($isRealProfile -and -not $SkipEnvironmentWrite) {
-        [Environment]::SetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', $token, 'User')
-    }
-    $github['headers']['Authorization'] = 'Bearer ${env:GITHUB_PERSONAL_ACCESS_TOKEN}'
-
-    # 平文 PAT が永続バックアップへ残らないよう、永続 Backup-SkillPath は行わず一時スナップショット（成功時削除）のみ記録する。
-    Save-SkillTransactionPath -Transaction $Transaction -Path $mcpPath
-    $utf8NoBom = [Text.UTF8Encoding]::new($false)
-    [IO.File]::WriteAllText($mcpPath, ((ConvertTo-PrettyJson -InputObject $doc) + [Environment]::NewLine), $utf8NoBom)
-
-    $msg = '平文の GitHub PAT を環境変数 GITHUB_PERSONAL_ACCESS_TOKEN へ退避しました（平文バックアップは作成していません。GitHub 側での PAT ローテーション、または Cursor OAuth 連携への切替を推奨）'
-    Write-Host "  $msg" -ForegroundColor Yellow
-    if ($null -ne $Notices) { $Notices.Add($msg) }
-    return $true
-}
-
 function Invoke-ContextModeCodexSetup {
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -1468,9 +1400,8 @@ function Invoke-SkillManagerOperation {
             [void](Remove-DeprecatedCursorContextModeHooks -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
         }
         if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
-            if ($cursorTargetIncluded) {
-                [void](Protect-CursorGitHubMcpToken -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
-            }
+            $secretTargets = if ([string]::IsNullOrWhiteSpace($Target)) { @('Cursor', 'Codex', 'Antigravity') } else { @($Target) }
+            [void](Protect-McpPlaintextSecrets -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -Targets $secretTargets -NoBackup:$NoBackup -Notices $notices)
             if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
                 [void](Ensure-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
             }
