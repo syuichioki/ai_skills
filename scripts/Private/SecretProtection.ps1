@@ -617,7 +617,7 @@ function ConvertTo-TomlFromBlockList {
 }
 
 function Parse-TomlKeyValueLine {
-    param([Parameter(Mandatory)][string]$Line)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
     $codeLine = Strip-TomlTrailingComment -Text $Line
     if ([string]::IsNullOrWhiteSpace($codeLine)) { return $null }
     $m = [regex]::Match($codeLine, '^\s*("(?:\\.|[^"\\])*"|''[^'']*''|[A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$')
@@ -653,6 +653,189 @@ function Get-TomlEnvVarEntryName {
     return $null
 }
 
+function Test-TomlArrayInnerValid {
+    param([AllowEmptyString()][string]$ArrayInner)
+    if ([string]::IsNullOrWhiteSpace($ArrayInner)) { return $true }
+
+    $cleaned = [Text.StringBuilder]::new()
+    $inD = $false; $inS = $false; $esc = $false
+    $braceDepth = 0
+    $sawComma = $false
+    $items = [Collections.Generic.List[string]]::new()
+
+    for ($k = 0; $k -lt $ArrayInner.Length; $k++) {
+        $ch = $ArrayInner[$k]
+        if ($esc) { [void]$cleaned.Append($ch); $esc = $false; continue }
+        if ($inD -and $ch -eq '\') { [void]$cleaned.Append($ch); $esc = $true; continue }
+        if (-not $inS -and $ch -eq '"') { $inD = -not $inD; [void]$cleaned.Append($ch); continue }
+        if (-not $inD -and $ch -eq "'") { $inS = -not $inS; [void]$cleaned.Append($ch); continue }
+        if (-not $inD -and -not $inS) {
+            if ($ch -eq '{') { $braceDepth++; [void]$cleaned.Append($ch); continue }
+            if ($ch -eq '}') {
+                if ($braceDepth -le 0) { return $false }
+                $braceDepth--
+                [void]$cleaned.Append($ch)
+                continue
+            }
+            if ($ch -eq ',' -and $braceDepth -eq 0) {
+                $piece = $cleaned.ToString().Trim()
+                if ([string]::IsNullOrEmpty($piece)) { return $false }
+                $items.Add($piece)
+                [void]$cleaned.Clear()
+                $sawComma = $true
+                continue
+            }
+        }
+        [void]$cleaned.Append($ch)
+    }
+
+    if ($inD -or $inS -or $esc -or $braceDepth -ne 0) { return $false }
+    $tail = $cleaned.ToString().Trim()
+    if (-not [string]::IsNullOrEmpty($tail)) {
+        $items.Add($tail)
+    }
+    elseif (-not $sawComma) {
+        return $true
+    }
+
+    foreach ($item in $items) {
+        $isBasicStr = $item -match '^"(?:\\.|[^"\\])*"$'
+        $isLiteralStr = $item -match "^'[^']*'$"
+        $isInlineTable = $item.StartsWith('{') -and $item.EndsWith('}')
+        if (-not ($isBasicStr -or $isLiteralStr -or $isInlineTable)) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Find-TomlArrayCloseInLine {
+    param(
+        [AllowEmptyString()][string]$Line,
+        [Parameter(Mandatory)][hashtable]$State
+    )
+    for ($c = 0; $c -lt $Line.Length; $c++) {
+        $ch = $Line[$c]
+        if ([bool]$State['Escaped']) { $State['Escaped'] = $false; continue }
+        if ([bool]$State['InDouble'] -and $ch -eq '\') { $State['Escaped'] = $true; continue }
+        if (-not [bool]$State['InSingle'] -and $ch -eq '"') { $State['InDouble'] = -not [bool]$State['InDouble']; continue }
+        if (-not [bool]$State['InDouble'] -and $ch -eq "'") { $State['InSingle'] = -not [bool]$State['InSingle']; continue }
+        if (-not [bool]$State['InDouble'] -and -not [bool]$State['InSingle']) {
+            if ($ch -eq '{') { $State['BraceDepth'] = [int]$State['BraceDepth'] + 1; continue }
+            if ($ch -eq '}' -and [int]$State['BraceDepth'] -gt 0) { $State['BraceDepth'] = [int]$State['BraceDepth'] - 1; continue }
+            if ($ch -eq '[') { $State['BracketDepth'] = [int]$State['BracketDepth'] + 1; continue }
+            if ($ch -eq ']') {
+                $State['BracketDepth'] = [int]$State['BracketDepth'] - 1
+                if ([int]$State['BracketDepth'] -eq 0 -and [int]$State['BraceDepth'] -eq 0) {
+                    return $c
+                }
+            }
+        }
+    }
+    return -1
+}
+
+function Find-TomlStringArrayKeyRange {
+    param(
+        [AllowEmptyCollection()][string[]]$Lines,
+        [Parameter(Mandatory)][string]$KeyName
+    )
+    $escapedKey = [regex]::Escape($KeyName)
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $codeLine = Strip-TomlTrailingComment -Text $Lines[$i]
+        if ($codeLine -match ('^\s*' + $escapedKey + '\s*=\s*\[(.*)$')) {
+            $rest = $Matches[1]
+            $scanState = @{
+                InDouble = $false
+                InSingle = $false
+                Escaped = $false
+                BracketDepth = 1
+                BraceDepth = 0
+            }
+            $closePos = Find-TomlArrayCloseInLine -Line $rest -State $scanState
+            if ($closePos -ge 0) {
+                $afterClose = $rest.Substring($closePos + 1)
+                $inner = $rest.Substring(0, $closePos)
+                if (-not [string]::IsNullOrWhiteSpace($afterClose) -or -not (Test-TomlArrayInnerValid -ArrayInner $inner)) {
+                    return [pscustomobject]@{
+                        Status = 'Invalid'
+                        StartIndex = $i
+                        EndIndex = -1
+                        ArrayInner = ''
+                    }
+                }
+                return [pscustomobject]@{
+                    Status = 'Found'
+                    StartIndex = $i
+                    EndIndex = $i
+                    ArrayInner = $inner
+                }
+            }
+            $sb = [Text.StringBuilder]::new()
+            [void]$sb.Append($rest)
+            for ($j = $i + 1; $j -lt $Lines.Count; $j++) {
+                $ln = Strip-TomlTrailingComment -Text $Lines[$j]
+                $closePos = Find-TomlArrayCloseInLine -Line $ln -State $scanState
+                if ($closePos -ge 0) {
+                    $afterClose = $ln.Substring($closePos + 1)
+                    [void]$sb.Append(' ')
+                    [void]$sb.Append($ln.Substring(0, $closePos))
+                    $inner = $sb.ToString()
+                    if (-not [string]::IsNullOrWhiteSpace($afterClose) -or -not (Test-TomlArrayInnerValid -ArrayInner $inner)) {
+                        return [pscustomobject]@{
+                            Status = 'Invalid'
+                            StartIndex = $i
+                            EndIndex = -1
+                            ArrayInner = ''
+                        }
+                    }
+                    return [pscustomobject]@{
+                        Status = 'Found'
+                        StartIndex = $i
+                        EndIndex = $j
+                        ArrayInner = $inner
+                    }
+                }
+                [void]$sb.Append(' ')
+                [void]$sb.Append($ln)
+            }
+            return [pscustomobject]@{
+                Status = 'Unclosed'
+                StartIndex = $i
+                EndIndex = -1
+                ArrayInner = ''
+            }
+        }
+        if ($codeLine -match ('^\s*' + $escapedKey + '\s*=')) {
+            return [pscustomobject]@{
+                Status = 'Invalid'
+                StartIndex = $i
+                EndIndex = -1
+                ArrayInner = ''
+            }
+        }
+    }
+    return [pscustomobject]@{
+        Status = 'NotFound'
+        StartIndex = -1
+        EndIndex = -1
+        ArrayInner = ''
+    }
+}
+
+function Test-TomlStringArrayKeyUpdatable {
+    param(
+        [AllowEmptyString()][string]$Body,
+        [Parameter(Mandatory)][string]$KeyName
+    )
+    $lines = [string[]]@()
+    if (-not [string]::IsNullOrEmpty($Body)) {
+        $lines = [string[]]($Body.Split([char]10))
+    }
+    $range = Find-TomlStringArrayKeyRange -Lines $lines -KeyName $KeyName
+    return ($range.Status -eq 'NotFound' -or $range.Status -eq 'Found')
+}
+
 function Set-TomlStringArrayKeyInBody {
     param(
         [AllowEmptyString()][string]$Body,
@@ -663,62 +846,14 @@ function Set-TomlStringArrayKeyInBody {
     if (-not [string]::IsNullOrEmpty($Body)) {
         $lines.AddRange([string[]]($Body.Split([char]10)))
     }
-    $startIndex = -1
-    $endIndex = -1
-    $arrayInner = ''
-    $escapedKey = [regex]::Escape($KeyName)
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match ('^\s*' + $escapedKey + '\s*=\s*\[(.*)$')) {
-            $startIndex = $i
-            $rest = Strip-TomlTrailingComment -Text $Matches[1]
-            # 同じ行で配列が閉じているか確認（文字列リテラル外の ']' を探索）
-            $closePos = -1
-            $inD = $false; $inS = $false; $esc = $false
-            for ($c = 0; $c -lt $rest.Length; $c++) {
-                $ch = $rest[$c]
-                if ($esc) { $esc = $false; continue }
-                if ($inD -and $ch -eq '\') { $esc = $true; continue }
-                if (-not $inS -and $ch -eq '"') { $inD = -not $inD; continue }
-                if (-not $inD -and $ch -eq "'") { $inS = -not $inS; continue }
-                if (-not $inD -and -not $inS -and $ch -eq ']') { $closePos = $c; break }
-            }
-            if ($closePos -ge 0) {
-                $endIndex = $i
-                $arrayInner = $rest.Substring(0, $closePos)
-            }
-            else {
-                $sb = [Text.StringBuilder]::new()
-                [void]$sb.Append($rest)
-                for ($j = $i + 1; $j -lt $lines.Count; $j++) {
-                    $ln = Strip-TomlTrailingComment -Text $lines[$j]
-                    $closePos = -1
-                    $inD = $false; $inS = $false; $esc = $false
-                    for ($c = 0; $c -lt $ln.Length; $c++) {
-                        $ch = $ln[$c]
-                        if ($esc) { $esc = $false; continue }
-                        if ($inD -and $ch -eq '\') { $esc = $true; continue }
-                        if (-not $inS -and $ch -eq '"') { $inD = -not $inD; continue }
-                        if (-not $inD -and $ch -eq "'") { $inS = -not $inS; continue }
-                        if (-not $inD -and -not $inS -and $ch -eq ']') { $closePos = $c; break }
-                    }
-                    if ($closePos -ge 0) {
-                        [void]$sb.Append(' ')
-                        [void]$sb.Append($ln.Substring(0, $closePos))
-                        $endIndex = $j
-                        break
-                    }
-                    [void]$sb.Append(' ')
-                    [void]$sb.Append($ln)
-                }
-                if ($endIndex -lt 0) {
-                    # 閉じ括弧が見つからない破損配列は安全のため変更せず、既存行を維持する
-                    return (($lines -join "`n").TrimEnd())
-                }
-                $arrayInner = $sb.ToString()
-            }
-            break
-        }
+    $range = Find-TomlStringArrayKeyRange -Lines $lines.ToArray() -KeyName $KeyName
+    if ($range.Status -eq 'Unclosed' -or $range.Status -eq 'Invalid') {
+        # 閉じ括弧が見つからない破損配列や非配列値は安全のため変更せず、既存行を維持する
+        return (($lines -join "`n").TrimEnd())
     }
+    $startIndex = $range.StartIndex
+    $endIndex = $range.EndIndex
+    $arrayInner = $range.ArrayInner
 
     # コメント行を除去しつつ、既存の配列要素（文字列・{ name = "...", ... } 等のインラインテーブル両方）を生テキストのまま保持する
     $rawItems = [Collections.Generic.List[string]]::new()
@@ -905,7 +1040,7 @@ function Protect-CodexMcpSecrets {
 
     foreach ($blk in @($blocks.ToArray())) {
         if ($blk.Kind -ne 'Table') {
-            if ($blk.Kind -eq 'ArrayOfTables' -and ((Get-TrimmedTomlBlockBody -Block $blk) -match $secretPattern)) {
+            if (($blk.Kind -eq 'ArrayOfTables' -or $blk.Kind -eq 'Preamble') -and ((Get-TrimmedTomlBlockBody -Block $blk) -match $secretPattern)) {
                 $hasRemainingGenericSecret = $true
             }
             continue
@@ -919,6 +1054,16 @@ function Protect-CodexMcpSecrets {
             $parentTable = $envSubMatch.Groups[1].Value
             $serverLabel = $parentTable -replace '^mcp_servers\.', ''
             $body = Get-TrimmedTomlBlockBody -Block $blk
+            $existingParent = Find-TomlTableBlock -Blocks $blocks -TableName $parentTable
+            if ($null -ne $existingParent -and -not (Test-TomlStringArrayKeyUpdatable -Body (Get-TrimmedTomlBlockBody -Block $existingParent) -KeyName 'env_vars')) {
+                if ($body -match $secretPattern) {
+                    $envVarsMsg = ".codex/config.toml の [$parentTable] にある env_vars 配列を解析できないため、[$tableName] の平文 env 自動移行をスキップしました（構文を修正してください）"
+                    Write-Host "  $envVarsMsg" -ForegroundColor Yellow
+                    Add-UniqueNotice -Notices $Notices -Message $envVarsMsg
+                    $hasRemainingGenericSecret = $true
+                }
+                continue
+            }
             $lines = [Collections.Generic.List[string]]::new()
             if (-not [string]::IsNullOrEmpty($body)) {
                 $lines.AddRange([string[]]($body.Split([char]10)))
@@ -1068,6 +1213,7 @@ function Protect-CodexMcpSecrets {
             $pendingBearerEnvVar = $null
             $pendingEnvHeaders = [ordered]@{}
             $changedParent = $false
+            $canUpdateEnvVars = Test-TomlStringArrayKeyUpdatable -Body $body -KeyName 'env_vars'
 
             foreach ($line in $lines) {
                 $codeLine = Strip-TomlTrailingComment -Text $line
@@ -1128,6 +1274,16 @@ function Protect-CodexMcpSecrets {
                     }
                 }
                 elseif ($codeLine -match '^\s*env\s*=\s*\{(.*)\}\s*$') {
+                    if (-not $canUpdateEnvVars) {
+                        if ($codeLine -match $secretPattern) {
+                            $envVarsMsg = ".codex/config.toml の [$tableName] にある env_vars 配列を解析できないため、インライン env の自動移行をスキップしました（構文を修正してください）"
+                            Write-Host "  $envVarsMsg" -ForegroundColor Yellow
+                            Add-UniqueNotice -Notices $Notices -Message $envVarsMsg
+                            $hasRemainingGenericSecret = $true
+                        }
+                        $newLines.Add($line)
+                        continue
+                    }
                     $entries = @(Split-TomlInlineTableEntries -InnerText $Matches[1])
                     $keptEntries = [Collections.Generic.List[string]]::new()
                     $changedInlineEnv = $false

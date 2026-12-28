@@ -686,6 +686,129 @@ x.custom = "keep-me"
             Remove-SkillTransaction -Transaction $tx
         }
     }
+
+    It 'preserves Codex env plaintext and skips migration when parent env_vars array is unclosed' {
+        $fakeSubToken = 'ghp_TestDummyUnclosedSubToken11111'
+        $fakeInlineToken = 'gho_TestDummyUnclosedInlineToken22'
+
+        # ケースA: サブテーブル [mcp_servers.broken_sub.env] の親 env_vars が未閉鎖
+        $subRoot = Join-Path $TestDrive 'codex-unclosed-sub'
+        $subToml = Join-Path $subRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $subToml) | Out-Null
+        $subContent = @"
+[mcp_servers.broken_sub.env]
+SUB_GH_TOKEN = "$fakeSubToken"
+
+[mcp_servers.broken_sub]
+env_vars = [
+  "KEEP"
+"@
+        [IO.File]::WriteAllText($subToml, $subContent, [Text.UTF8Encoding]::new($false))
+
+        # ケースB: 親 [mcp_servers.broken_inline] のインライン env と未閉鎖 env_vars が同居
+        $inlineRoot = Join-Path $TestDrive 'codex-unclosed-inline'
+        $inlineToml = Join-Path $inlineRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $inlineToml) | Out-Null
+        $inlineContent = @"
+[mcp_servers.broken_inline]
+env = { "INLINE_GH_TOKEN" = "$fakeInlineToken" }
+env_vars = [
+  "KEEP"
+"@
+        [IO.File]::WriteAllText($inlineToml, $inlineContent, [Text.UTF8Encoding]::new($false))
+
+        $txSub = New-SkillTransaction -DestinationRoot $subRoot
+        $txInline = New-SkillTransaction -DestinationRoot $inlineRoot
+        try {
+            $subNotices = [Collections.Generic.List[string]]::new()
+            $subEnv = @{}
+            $subChanged = Protect-CodexMcpSecrets -DestinationRoot $subRoot -Transaction $txSub -BackupRoot (Join-Path $TestDrive 'bkp-unclosed-sub') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $subEnv -Notices $subNotices
+            $subChanged | Should Be $false
+            $subRaw = [IO.File]::ReadAllText($subToml)
+            $subRaw | Should Match '\[mcp_servers\.broken_sub\.env\]'
+            $subRaw | Should Match $fakeSubToken
+            $subEnv.Count | Should Be 0
+            ($subNotices -join "`n") | Should Match 'env_vars 配列を解析できない'
+            ($subNotices -join "`n") | Should Match '自動退避対象外'
+            ($subNotices -join "`n") | Should Not Match $fakeSubToken
+
+            $inlineNotices = [Collections.Generic.List[string]]::new()
+            $inlineEnv = @{}
+            $inlineChanged = Protect-CodexMcpSecrets -DestinationRoot $inlineRoot -Transaction $txInline -BackupRoot (Join-Path $TestDrive 'bkp-unclosed-inline') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $inlineEnv -Notices $inlineNotices
+            $inlineChanged | Should Be $false
+            $inlineRaw = [IO.File]::ReadAllText($inlineToml)
+            $inlineRaw | Should Match 'env = \{ "INLINE_GH_TOKEN" ='
+            $inlineRaw | Should Match $fakeInlineToken
+            $inlineEnv.Count | Should Be 0
+            ($inlineNotices -join "`n") | Should Match 'env_vars 配列を解析できない'
+            ($inlineNotices -join "`n") | Should Match '自動退避対象外'
+            ($inlineNotices -join "`n") | Should Not Match $fakeInlineToken
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $txSub
+            Remove-SkillTransaction -Transaction $txInline
+        }
+
+        # ケースC: 未閉鎖 env_vars の後ろに別の [table] 見出し（']' を含む）が続く場合でも誤認せず保護すること
+        $afterRoot = Join-Path $TestDrive 'codex-unclosed-before-table'
+        $afterToml = Join-Path $afterRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $afterToml) | Out-Null
+        $fakeAfterToken = 'ghp_TestDummyUnclosedBeforeTable333'
+        $afterContent = @"
+[mcp_servers.broken_before_table]
+env = { "AFTER_GH_TOKEN" = "$fakeAfterToken" }
+env_vars = [
+  "KEEP"
+
+[mcp_servers.other_server]
+url = "https://example.com/mcp"
+"@
+        [IO.File]::WriteAllText($afterToml, $afterContent, [Text.UTF8Encoding]::new($false))
+
+        $txAfter = New-SkillTransaction -DestinationRoot $afterRoot
+        try {
+            $afterNotices = [Collections.Generic.List[string]]::new()
+            $afterEnv = @{}
+            $afterChanged = Protect-CodexMcpSecrets -DestinationRoot $afterRoot -Transaction $txAfter -BackupRoot (Join-Path $TestDrive 'bkp-unclosed-after') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup $afterEnv -Notices $afterNotices
+            $afterChanged | Should Be $false
+            $afterRaw = [IO.File]::ReadAllText($afterToml)
+            $afterRaw | Should Match $fakeAfterToken
+            $afterRaw | Should Match '\[mcp_servers\.other_server\]'
+            $afterEnv.Count | Should Be 0
+            ($afterNotices -join "`n") | Should Match 'env_vars 配列を解析できない'
+            ($afterNotices -join "`n") | Should Match '自動退避対象外'
+            ($afterNotices -join "`n") | Should Not Match $fakeAfterToken
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $txAfter
+        }
+    }
+
+    It 'warns when Codex config.toml has a plaintext secret only in the top-level preamble' {
+        $destinationRoot = Join-Path $TestDrive 'codex-preamble-secret'
+        $tomlPath = Join-Path $destinationRoot '.codex\config.toml'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tomlPath) | Out-Null
+        $fakePreambleToken = 'ghp_TestDummyPreambleSecret123456'
+        $content = @"
+custom_top_level_token = "$fakePreambleToken"
+
+[features]
+hooks = true
+"@
+        [IO.File]::WriteAllText($tomlPath, $content, [Text.UTF8Encoding]::new($false))
+
+        $tx = New-SkillTransaction -DestinationRoot $destinationRoot
+        try {
+            $notices = [Collections.Generic.List[string]]::new()
+            $changed = Protect-CodexMcpSecrets -DestinationRoot $destinationRoot -Transaction $tx -BackupRoot (Join-Path $TestDrive 'bkp-preamble') -BackupContext @{} -SkipEnvironmentWrite -ExistingEnvLookup @{} -Notices $notices
+            $changed | Should Be $false
+            ($notices -join "`n") | Should Match '自動退避対象外'
+            ($notices -join "`n") | Should Not Match $fakePreambleToken
+        }
+        finally {
+            Remove-SkillTransaction -Transaction $tx
+        }
+    }
 }
 
 Describe 'Update-AiEnvironment script contract' {
