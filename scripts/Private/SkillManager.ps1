@@ -1067,17 +1067,16 @@ function Invoke-ContextModeCodexSetup {
         }
 
         Write-Host 'Running context-mode setup --yes --agents codex...'
-        $global:LASTEXITCODE = 0
-        $setupOut = (& context-mode setup --yes --agents codex 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
+        $setupRes = Invoke-NativeCommandMergedOutput -CommandName 'context-mode' -Arguments @('setup', '--yes', '--agents', 'codex')
+        if ($setupRes.ExitCode -ne 0) {
             $rollbackErrors = @(Restore-SkillTransaction -Transaction $setupTx)
             if ($rollbackErrors.Count -eq 0) {
                 $setupRolledBack = $true
-                $msg = "context-mode setup --yes --agents codex が終了コード $LASTEXITCODE を返しました。.codex/config.toml と .codex/hooks.json を実行前の状態へ復元しました。context-mode doctor --agents codex で状態を確認する"
+                $msg = "context-mode setup --yes --agents codex が終了コード $($setupRes.ExitCode) を返しました。.codex/config.toml と .codex/hooks.json を実行前の状態へ復元しました。context-mode doctor --agents codex で状態を確認する"
             }
             else {
                 $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
-                $msg = "context-mode setup --yes --agents codex が終了コード $LASTEXITCODE を返しました。復元にも失敗したためスナップショットを確認してください: $($setupTx.Root) ($rollbackDetails)"
+                $msg = "context-mode setup --yes --agents codex が終了コード $($setupRes.ExitCode) を返しました。復元にも失敗したためスナップショットを確認してください: $($setupTx.Root) ($rollbackDetails)"
             }
             Write-Host $msg -ForegroundColor Yellow
             if ($null -ne $Notices) { $Notices.Add($msg) }

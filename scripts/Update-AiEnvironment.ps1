@@ -63,7 +63,14 @@ if (-not $SkipCliUpdate) {
 
     if (Test-SkillCommandAvailable -CommandName 'npm') {
         $globalTargets = @('context-mode', '@colbymchenry/codegraph', '@openai/codex', '@upstash/context7-mcp', '@google/gemini-cli')
-        $installedJson = (& npm list -g --depth=0 --json 2>$null | Out-String)
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $installedJson = (& npm list -g --depth=0 --json 2>$null | Out-String)
+        }
+        finally {
+            $ErrorActionPreference = $prevPref
+        }
         $installedDeps = @{}
         if (-not [string]::IsNullOrWhiteSpace($installedJson)) {
             try {
@@ -240,7 +247,14 @@ $activeNodeVer = Get-SkillCommandVersion -CommandName 'node'
 if ($null -ne $activeNodeVer -and $activeNodeVer -ge $requiredNode -and (Test-SkillCommandAvailable -CommandName 'context-mode')) {
     if ($isRealProfile -and -not $WhatIfPreference) {
         Write-Host '  Checking context-mode doctor --agents codex...'
-        & context-mode doctor --agents codex 2>&1 | Out-Host
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & context-mode doctor --agents codex 2>&1 | Out-Host
+        }
+        finally {
+            $ErrorActionPreference = $prevPref
+        }
     }
 }
 elseif ($null -ne $activeNodeVer -and $activeNodeVer -lt $requiredNode) {

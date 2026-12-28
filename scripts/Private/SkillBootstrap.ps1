@@ -108,11 +108,37 @@ function Invoke-NpmGlobalInstall {
     Update-SessionPathFromRegistry
 }
 
+function Invoke-NativeCommandMergedOutput {
+    param(
+        [Parameter(Mandatory)][string]$CommandName,
+        [string[]]$Arguments = @()
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    try {
+        $lines = @(& $CommandName @Arguments 2>&1)
+        $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+    }
+    finally {
+        $ErrorActionPreference = $prevPref
+    }
+    $text = (($lines | ForEach-Object {
+        if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+    }) -join [Environment]::NewLine).Trim()
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Output = $text
+    }
+}
+
 function Get-SkillCommandVersion {
     param([Parameter(Mandatory)][string]$CommandName)
     if (-not (Test-SkillCommandAvailable -CommandName $CommandName)) {
         return $null
     }
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
         $raw = switch ($CommandName.ToLowerInvariant()) {
             'node' { (& node -v 2>$null) -join ' ' }
@@ -127,6 +153,9 @@ function Get-SkillCommandVersion {
     }
     catch {
         return $null
+    }
+    finally {
+        $ErrorActionPreference = $prevPref
     }
 }
 
@@ -229,7 +258,14 @@ function Invoke-NvmNodeUpgrade {
 
     $targetMajor = $MinVersion.Major
     $findInstalled = {
-        $listLines = @(& nvm list 2>$null)
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $listLines = @(& nvm list 2>$null)
+        }
+        finally {
+            $ErrorActionPreference = $prevPref
+        }
         $versions = @()
         foreach ($line in $listLines) {
             if ([string]$line -match '(\d+)\.(\d+)\.(\d+)') {
@@ -277,7 +313,7 @@ function Invoke-NvmNodeUpgrade {
 
     if ($isElevated) {
         Write-Host "Switching Node.js to $selected via nvm..."
-        & nvm use $selected 2>&1 | Out-Null
+        [void](Invoke-NativeCommandMergedOutput -CommandName 'nvm' -Arguments @('use', $selected))
         Update-SessionPathFromRegistry
         $currentVer = Get-SkillCommandVersion -CommandName 'node'
         if ($null -ne $currentVer -and $currentVer -ge $MinVersion) {
@@ -322,14 +358,15 @@ function Invoke-UvSelfUpgrade {
     }
 
     Write-Host 'Updating uv (uv self update)...'
-    $uvOutput = (& uv self update 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) {
+    $uvRes = Invoke-NativeCommandMergedOutput -CommandName 'uv' -Arguments @('self', 'update')
+    $uvOutput = $uvRes.Output
+    if ($uvRes.ExitCode -ne 0) {
         $isLocked = ($uvOutput -match 'being used by another process|Access is denied|プロセスはファイルにアクセスできません')
         $msg = if ($isLocked) {
             'AI アプリが uv/uvx を使用中のため uv self update を保留しました。アプリを閉じて Update-AiEnvironment.bat（または uv self update）を再実行する'
         }
         else {
-            "uv self update が終了コード $LASTEXITCODE で完了しませんでした。AI アプリを閉じて uv self update を再実行する"
+            "uv self update が終了コード $($uvRes.ExitCode) で完了しませんでした。AI アプリを閉じて uv self update を再実行する"
         }
         Write-Host $msg -ForegroundColor Yellow
         if ($null -ne $Notices) { $Notices.Add($msg) }
@@ -338,12 +375,12 @@ function Invoke-UvSelfUpgrade {
         Write-Host 'uv updated successfully.'
     }
 
-    $toolList = (& uv tool list 2>&1 | Out-String)
-    if ($toolList -match '(?m)^serena-agent\b') {
+    $toolListRes = Invoke-NativeCommandMergedOutput -CommandName 'uv' -Arguments @('tool', 'list')
+    if ($toolListRes.Output -match '(?m)^serena-agent\b') {
         Write-Host 'Updating serena-agent (uv tool upgrade serena-agent)...'
-        $toolOutput = (& uv tool upgrade serena-agent 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
-            $msg = "uv tool upgrade serena-agent が終了コード $LASTEXITCODE で完了しませんでした。AI アプリを閉じて再実行する"
+        $toolRes = Invoke-NativeCommandMergedOutput -CommandName 'uv' -Arguments @('tool', 'upgrade', 'serena-agent')
+        if ($toolRes.ExitCode -ne 0) {
+            $msg = "uv tool upgrade serena-agent が終了コード $($toolRes.ExitCode) で完了しませんでした。AI アプリを閉じて再実行する"
             Write-Host $msg -ForegroundColor Yellow
             if ($null -ne $Notices) { $Notices.Add($msg) }
         }

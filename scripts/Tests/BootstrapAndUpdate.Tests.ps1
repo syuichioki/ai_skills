@@ -832,6 +832,54 @@ Describe 'Update-AiEnvironment script contract' {
         $LASTEXITCODE | Should Be 0
         @(Get-ChildItem -LiteralPath $tempRoot -Force).Count | Should Be 0
     }
+
+    It 'does not throw NativeCommandError under ErrorActionPreference Stop when uv writes info to stderr' {
+        $fakeBin = Join-Path $TestDrive 'fake-uv-bin'
+        New-Item -ItemType Directory -Force -Path $fakeBin | Out-Null
+        $callLog = Join-Path $fakeBin 'calls.log'
+        $uvCmd = @'
+@echo off
+>> "%AI_SKILLS_FAKE_UV_LOG%" echo %*
+if "%1 %2"=="self update" (
+  echo info: Checking for updates... 1>&2
+  echo success: You're on the latest version 1>&2
+  exit /b 0
+)
+if "%1 %2"=="tool list" (
+  echo info: Listing tools... 1>&2
+  echo serena-agent v0.1.0
+  exit /b 0
+)
+if "%1 %2"=="tool upgrade" (
+  echo info: Checking serena-agent... 1>&2
+  exit /b 0
+)
+exit /b 0
+'@
+        [IO.File]::WriteAllText((Join-Path $fakeBin 'uv.cmd'), $uvCmd, [Text.Encoding]::ASCII)
+
+        $oldPath = $env:PATH
+        $oldPref = $ErrorActionPreference
+        $oldLogEnv = $env:AI_SKILLS_FAKE_UV_LOG
+        $notices = [Collections.Generic.List[string]]::new()
+        try {
+            $env:PATH = $fakeBin + [IO.Path]::PathSeparator + $oldPath
+            $env:AI_SKILLS_FAKE_UV_LOG = $callLog
+            $ErrorActionPreference = 'Stop'
+            Invoke-UvSelfUpgrade -Notices $notices
+        }
+        finally {
+            $env:PATH = $oldPath
+            $env:AI_SKILLS_FAKE_UV_LOG = $oldLogEnv
+            $ErrorActionPreference = $oldPref
+        }
+
+        $notices.Count | Should Be 0
+        $calls = [IO.File]::ReadAllText($callLog)
+        $calls | Should Match 'self update'
+        $calls | Should Match 'tool list'
+        $calls | Should Match 'tool upgrade serena-agent'
+    }
 }
 
 Describe 'Next-steps Japanese checklist and unapproved hook detection' {
