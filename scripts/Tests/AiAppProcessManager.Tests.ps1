@@ -1,6 +1,229 @@
 ﻿$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 . (Join-Path $repositoryRoot 'scripts\Private\SkillManager.ps1')
 
+Describe 'Start-DetachedDesktopExecutable' {
+    It 'launches a GUI executable detached from the parent console, preserves synced env vars, and clears the internal target variable' {
+        $cscPath = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        if (-not (Test-Path -LiteralPath $cscPath -PathType Leaf)) {
+            return
+        }
+
+        if (-not ('AiSkillsTestConsoleProbe' -as [type])) {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AiSkillsTestConsoleProbe { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); }'
+        }
+        $parentConsoleHwnd = [AiSkillsTestConsoleProbe]::GetConsoleWindow().ToInt64()
+
+        $appDir = Join-Path $TestDrive 'App & Test Dir'
+        New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+        $csPath = Join-Path $appDir 'DummyGui.cs'
+        $exePath = Join-Path $appDir 'DummyGui.exe'
+        $outPath = Join-Path $TestDrive 'dummy-gui-result.txt'
+
+        $dummySource = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+internal static class DummyGui {
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int dwProcessId);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetConsoleWindow();
+
+    private static uint GetParentProcessId(uint currentPid) {
+        IntPtr snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == new IntPtr(-1)) { return 0; }
+        try {
+            var entry = new PROCESSENTRY32W();
+            entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+            if (Process32FirstW(snapshot, ref entry)) {
+                do {
+                    if (entry.th32ProcessID == currentPid) {
+                        return entry.th32ParentProcessID;
+                    }
+                } while (Process32NextW(snapshot, ref entry));
+            }
+            return 0;
+        }
+        finally {
+            CloseHandle(snapshot);
+        }
+    }
+
+    [STAThread]
+    private static void Main() {
+        string outFile = Environment.GetEnvironmentVariable("AI_SKILLS_DUMMY_OUT");
+        if (string.IsNullOrEmpty(outFile)) { return; }
+
+        uint pid = (uint)Process.GetCurrentProcess().Id;
+        uint ppid = GetParentProcessId(pid);
+        AttachConsole(-1);
+        long consoleHwnd = GetConsoleWindow().ToInt64();
+        string testEnv = Environment.GetEnvironmentVariable("AI_SKILLS_DUMMY_TEST_ENV") ?? string.Empty;
+        string psModEnv = Environment.GetEnvironmentVariable("PSModulePath") ?? string.Empty;
+        string execPolEnv = Environment.GetEnvironmentVariable("PSExecutionPolicyPreference") ?? string.Empty;
+        string internalEnv = Environment.GetEnvironmentVariable("AI_SKILLS_DETACHED_LAUNCH_TARGET") ?? string.Empty;
+        string internalModEnv = Environment.GetEnvironmentVariable("AI_SKILLS_DETACHED_ORIG_PSMODULEPATH") ?? string.Empty;
+        string internalHasModEnv = Environment.GetEnvironmentVariable("AI_SKILLS_DETACHED_HAS_PSMODULEPATH") ?? string.Empty;
+
+        string content = string.Join("\n", new[] {
+            "PPID=" + ppid,
+            "CONSOLE_HWND=" + consoleHwnd,
+            "TEST_ENV=" + testEnv,
+            "PS_MODULE_PATH=" + psModEnv,
+            "EXEC_POLICY_ENV=" + execPolEnv,
+            "INTERNAL_TARGET_ENV=" + internalEnv,
+            "INTERNAL_MOD_ENV=" + internalModEnv,
+            "INTERNAL_HAS_MOD_ENV=" + internalHasModEnv
+        });
+        File.WriteAllText(outFile, content, new UTF8Encoding(false));
+    }
+}
+'@
+        [IO.File]::WriteAllText($csPath, $dummySource, [Text.UTF8Encoding]::new($false))
+        & $cscPath /nologo /target:winexe "/out:$exePath" $csPath | Out-Null
+        $LASTEXITCODE | Should Be 0
+        (Test-Path -LiteralPath $exePath -PathType Leaf) | Should Be $true
+
+        $prevOut = [Environment]::GetEnvironmentVariable('AI_SKILLS_DUMMY_OUT', 'Process')
+        $prevTestEnv = [Environment]::GetEnvironmentVariable('AI_SKILLS_DUMMY_TEST_ENV', 'Process')
+        $prevPsMod = [Environment]::GetEnvironmentVariable('PSModulePath', 'Process')
+        $prevExecPol = [Environment]::GetEnvironmentVariable('PSExecutionPolicyPreference', 'Process')
+        $prevInternal = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')
+        $prevOrigMod = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', 'Process')
+        $prevHasMod = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', 'Process')
+        $customPsMod = "C:\Custom\AiSkillsModules;$prevPsMod"
+        try {
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DUMMY_OUT', $outPath, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DUMMY_TEST_ENV', 'expected-env-value', 'Process')
+            [Environment]::SetEnvironmentVariable('PSModulePath', $customPsMod, 'Process')
+            [Environment]::SetEnvironmentVariable('PSExecutionPolicyPreference', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', $null, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', $null, 'Process')
+
+            Start-DetachedDesktopExecutable -FilePath $exePath
+
+            # 親プロセス側の一時環境変数が直後に復元されていること
+            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')) | Should Be $true
+            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', 'Process')) | Should Be $true
+            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', 'Process')) | Should Be $true
+
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while ([DateTime]::UtcNow -lt $deadline -and -not (Test-Path -LiteralPath $outPath -PathType Leaf)) {
+                Start-Sleep -Milliseconds 100
+            }
+            (Test-Path -LiteralPath $outPath -PathType Leaf) | Should Be $true
+
+            $kv = @{}
+            foreach ($line in (Get-Content -LiteralPath $outPath -Encoding UTF8)) {
+                $idx = $line.IndexOf('=')
+                if ($idx -gt 0) {
+                    $kv[$line.Substring(0, $idx)] = $line.Substring($idx + 1)
+                }
+            }
+            [int]$kv['PPID'] | Should Not Be 0
+            [int]$kv['PPID'] | Should Not Be $PID
+            if ($parentConsoleHwnd -ne 0) {
+                [long]$kv['CONSOLE_HWND'] | Should Not Be $parentConsoleHwnd
+            }
+            $kv['TEST_ENV'] | Should Be 'expected-env-value'
+            $kv['PS_MODULE_PATH'] | Should Be $customPsMod
+            $kv['EXEC_POLICY_ENV'] | Should Be ''
+            $kv['INTERNAL_TARGET_ENV'] | Should Be ''
+            $kv['INTERNAL_MOD_ENV'] | Should Be ''
+            $kv['INTERNAL_HAS_MOD_ENV'] | Should Be ''
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DUMMY_OUT', $prevOut, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DUMMY_TEST_ENV', $prevTestEnv, 'Process')
+            [Environment]::SetEnvironmentVariable('PSModulePath', $prevPsMod, 'Process')
+            [Environment]::SetEnvironmentVariable('PSExecutionPolicyPreference', $prevExecPol, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $prevInternal, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', $prevOrigMod, 'Process')
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', $prevHasMod, 'Process')
+        }
+    }
+
+    It 'terminates the launcher process when RunNoWindow times out' {
+        Initialize-DetachedProcessLauncherType
+        $launcherExe = Get-DetachedLauncherPowerShellPath
+        $cmdLine = "`"$launcherExe`" -NoProfile -NonInteractive -Command `"Start-Sleep -Seconds 30`""
+        $res = [AiSkills.DetachedProcessLauncher]::RunNoWindow($launcherExe, $cmdLine, 200)
+        $res.Created | Should Be $true
+        $res.TimedOut | Should Be $true
+        ($res.ProcessId -gt 0) | Should Be $true
+
+        $stillAlive = $false
+        try {
+            $proc = [Diagnostics.Process]::GetProcessById($res.ProcessId)
+            try { $stillAlive = -not $proc.HasExited }
+            finally { $proc.Dispose() }
+        }
+        catch [ArgumentException] {
+            $stillAlive = $false
+        }
+        $stillAlive | Should Be $false
+    }
+
+    It 'throws and restores the internal target variable when given an invalid zero-byte executable' {
+        $invalidExe = Join-Path $TestDrive 'invalid-empty.exe'
+        [IO.File]::WriteAllBytes($invalidExe, [byte[]]@())
+
+        $prevInternal = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')
+        try {
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'restore-me', 'Process')
+            $threw = $false
+            $errMessage = ''
+            try {
+                Start-DetachedDesktopExecutable -FilePath $invalidExe
+            }
+            catch {
+                $threw = $true
+                $errMessage = $_.Exception.Message
+            }
+            $threw | Should Be $true
+            $errMessage | Should Match 'Win32 エラー 193|分離起動に失敗しました'
+            ([Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')) | Should Be 'restore-me'
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $prevInternal, 'Process')
+        }
+    }
+}
+
 Describe 'AiAppProcessManager (desktop apps only)' {
     It 'classifies Antigravity, Antigravity IDE, Cursor, and Store Codex desktop apps while ignoring CLI, MCP, services, and unrelated ChatGPT' {
         (Resolve-AiDesktopAppTarget -Process ([pscustomobject]@{ Name = 'Antigravity.exe'; ExecutablePath = 'E:\Apps\Antigravity\Antigravity.exe'; SessionId = 1 })).Target | Should Be 'Antigravity'
@@ -171,6 +394,9 @@ Describe 'AiAppProcessManager (desktop apps only)' {
 
             $script:started = [Collections.Generic.List[string]]::new()
             $script:anyUseNewEnv = $false
+            Mock -CommandName Start-DetachedDesktopExecutable -MockWith {
+                $script:started.Add($FilePath)
+            }
             Mock -CommandName Start-Process -MockWith {
                 $argText = if ($ArgumentList) { ' ' + ($ArgumentList -join ' ') } else { '' }
                 $script:started.Add("$FilePath$argText")
@@ -191,12 +417,21 @@ Describe 'AiAppProcessManager (desktop apps only)' {
             $script:started[1] | Should Be 'explorer.exe shell:AppsFolder\OpenAI.Codex_dummy!App'
             $script:started[2] | Should Be 'D:\AG\Antigravity IDE.exe'
             $script:anyUseNewEnv | Should Be $false
+            Assert-MockCalled -CommandName Start-DetachedDesktopExecutable -Times 2 -Scope It
             Assert-MockCalled -CommandName Sync-ProcessEnvironmentFromRegistry -Times 2 -Scope It
             Assert-MockCalled -CommandName Get-StoreCodexPackageFamilyName -Times 0 -Scope It
 
             # IncompleteTargets なしでも既に起動中でスキップした場合は再起動済み扱いにしないこと
             $skippedRestart = @(Restart-ClosedAiApps -ClosedDesktopApps @([pscustomobject]@{ Target = 'Antigravity'; AppKey = 'antigravity.exe'; DisplayName = 'Antigravity'; DesktopExecutablePath = 'C:\AG\Antigravity.exe'; IsStoreCodex = $false }))
             @($skippedRestart).Count | Should Be 0
+
+            # 分離起動が失敗した場合は RestartedTargets から除外し、手動再起動の通知を残すこと
+            Mock -CommandName Start-DetachedDesktopExecutable -MockWith { throw 'detached launch failed' }
+            $failNotices = [Collections.Generic.List[string]]::new()
+            $failedRestart = @(Restart-ClosedAiApps -ClosedDesktopApps @([pscustomobject]@{ Target = 'Cursor'; AppKey = 'cursor.exe'; DisplayName = 'Cursor'; DesktopExecutablePath = 'C:\Cursor\Cursor.exe'; IsStoreCodex = $false }) -Notices $failNotices)
+            @($failedRestart).Count | Should Be 0
+            ($failNotices -join "`n") | Should Match 'Cursor の自動再起動に失敗しました'
+            ($failNotices -join "`n") | Should Match 'detached launch failed'
 
             $notices = @(Get-EnvironmentPendingNotices -DestinationRoot $TestDrive -Targets @('Cursor', 'Codex', 'Antigravity') -PackageIds @('mcp.serena') -RestartedTargets $restarted -SkipEnvironmentProbe)
             ($notices -join "`n") | Should Match 'Antigravity を再起動'
