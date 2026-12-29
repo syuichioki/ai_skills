@@ -22,7 +22,7 @@
 - [セットアップと個別管理](#セットアップと個別管理)
   - [一括同期（必須パッケージ）](#一括同期必須パッケージ)
   - [配置先とマージ・バックアップ方針](#配置先とマージバックアップ方針)
-  - [対話 UI / CLI での個別管理](#対話-ui--cli-での個別管理)
+  - [Manage-Skills.bat の使い方（対話 UI / CLI）](#manage-skillsbat-の使い方対話-ui--cli)
   - [一括環境更新と自動整備](#一括環境更新と自動整備)
 - [主要機能ガイド](#主要機能ガイド)
   - [外部 AI レビュー](#外部-ai-レビュー)
@@ -45,6 +45,7 @@ cd ai_skills
 
 1. 起動中の AI アプリ（Antigravity / Cursor / Codex）を閉じる（ファイルロック防止のため）
 2. 初回導入は `Manage-Skills.bat`、更新は `Update-AiEnvironment.bat` をダブルクリックで実行する
+   - `Manage-Skills.bat` の対話画面では、左右矢印キー（`←` / `→`）で対象 AI（Codex / Cursor / Antigravity）を切り替えてパッケージを選び、`Enter` で反映できます（詳細は [Manage-Skills.bat の使い方（対話 UI / CLI）](#manage-skillsbat-の使い方対話-ui--cli)）。
 3. 最後に画面へ表示された「**最後に手動で行うこと（該当分のみ）**」だけ実施する（表示が無ければ完了）
 
 ## 前提環境
@@ -118,23 +119,46 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 管理状態は、AGENTS の管理ブロックをマーカーと正規化ハッシュで、Skill 本体と Cursor の `.mdc` をファイル構成と SHA-256 で、MCP JSON / TOML を管理キー単位で判定します。手編集や破損が検出された対象は通常操作を停止し、内容を確認したうえで明示的に `-Force` を指定した場合だけ置換・削除します。バックアップは既定で `%USERPROFILE%\.codex\backups\ai_skills\` に作成され、不要な場合だけ `-NoBackup` を指定します。
 
-### 対話 UI / CLI での個別管理
+### Manage-Skills.bat の使い方（対話 UI / CLI）
 
-引数なしで実行すると、対話画面が起動します。
+#### 起動方法
 
-- 左／右矢印: 対象 AI（Codex / Cursor / Antigravity）を切り替え
-- 上下矢印: 一覧を移動
-- `Space`: 希望状態（導入／維持／削除）を切り替え（導入済みは最初から `[*]`）
-- `R`: 再導入マーク（`[R]`）
-- `I`: パッケージ説明（Unix 風テキストウィンドウ）
-- `Enter`: 変更のある全 AI の差分を確認・実行（不足前提と導入手段 winget / npm も表示）
-- `Q`: 終了
+エクスプローラーからリポジトリ直下の **`Manage-Skills.bat`** をダブルクリックするか、ターミナルから引数なしで実行すると、対話画面（Skill Manager）が起動します。
+
+`Manage-Skills.bat` は内部で PowerShell 7（`pwsh.exe`）を優先して使用し、未導入環境では Windows PowerShell 5.1 へ自動でフォールバックしながら `-ExecutionPolicy Bypass` 付きで `scripts\Manage-Skills.ps1` を起動します。
 
 ```powershell
+# 対話画面を起動（バッチ / PowerShell どちらでも可）
+.\Manage-Skills.bat
 .\scripts\Manage-Skills.ps1
+
+# 初期表示の対象 AI を指定して対話画面を起動
+.\Manage-Skills.bat -Target Antigravity
 ```
 
+#### 基本の操作手順（対話画面）
+
+1. **左右矢印キー（`←` / `→`）で対象 AI を移動・切り替え**します（`Codex` / `Cursor` / `Antigravity` を循環切替、画面上部に `AI: < Codex >` のように表示）。別の AI へ移動しても、それまでに選択した変更マークは保持されます。
+2. **上下矢印キー（`↑` / `↓`）** でパッケージ一覧を移動し、**`Space`** で希望状態（導入／維持 `[*]`・削除／未導入 `[ ]`）を切り替えます（導入済みは最初から `[*]`）。必要に応じて **`R`** で再導入マーク（`[R]`）、**`I`** でパッケージ説明を確認します。
+3. **`Enter`** を押すと、変更のある全 AI 分の差分（変更概要・対象パッケージ・依存項目）がまとめて表示されます。`外部AIレビュー` の導入／再導入を含む場合は、この直後に依頼先 AI を選択します。その後、確認プロンプト（`Execute for ...? [y/N]`）で `y` を入力すると処理が始まり、不足している前提（winget / npm 等の導入手段）がある場合は実行中に表示されて導入されます（`-SkipBootstrap` 指定時を除く）。
+
+#### キー操作一覧
+
+| キー | 操作 |
+|---|---|
+| `←` / `→`（左右矢印キー） | 対象 AI（`Codex` / `Cursor` / `Antigravity`）を左右に移動・切り替え（他 AI の選択状態は保持） |
+| `↑` / `↓`（上下矢印キー） | 一覧を移動 |
+| `Space` | 希望状態（導入／維持 `[*]`・削除／未導入 `[ ]`）を切り替え（導入済みは最初から `[*]`） |
+| `R` | 再導入マーク（`[R]`）を切り替え |
+| `I` | パッケージ説明（Unix 風テキストウィンドウ。ウィンドウ内は `↑` / `↓` / `PageUp` / `PageDown` でスクロール、`Esc` または `I` で閉じる） |
+| `Enter` | 変更のある全 AI の差分を確認し、`y` で一括実行 |
+| `Q` | 終了 |
+
+#### CLI での個別実行（自動化向け）
+
 自動化や確認画面を使わない場合は、カタログの Package ID を `-SkillId` で指定します。
+
+> **注意:** `Manage-Skills.bat` 経由（`-File ... %*`）ではカンマ区切りの複数 `-SkillId` が配列ではなく単一文字列として渡されるため、複数 `-SkillId` を指定する CLI 自動化には `.\Manage-Skills.bat` ではなく `.\scripts\Manage-Skills.ps1` を使用してください。
 
 ```powershell
 .\scripts\Manage-Skills.ps1 `
@@ -183,9 +207,13 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 ## 主要機能ガイド
 
+> このセクションに記載しているコマンド例は、対話画面（`Manage-Skills.bat`）を使わずに各機能を **CLI から個別に導入・削除する場合のコマンド** です。通常は [Manage-Skills.bat](#manage-skillsbat-の使い方対話-ui--cli) の対話画面から一覧で選択して導入できます。
+
 ### 外部 AI レビュー
 
 `Manage-Skills.ps1` で依頼元のアプリに切り替え、`外部AIレビュー` を選択します。Install／Reinstall の確認時に、残り 2 つの AI から依頼先を 1 つ選びます。設定はアプリごとに保存され、一覧には現在の依頼先が表示されます。
+
+コマンドで個別に導入する場合:
 
 ```powershell
 .\scripts\Manage-Skills.ps1 `
@@ -202,6 +230,8 @@ Install／Reinstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`�
 
 WPF 視覚確認アドオンは、対話画面では `wpf-polish` の直下にインデント表示されます。アドオンを選択すると対応する `wpf-polish` も導入計画へ自動的に含まれますが、`wpf-polish` だけを選択してもアドオンは導入されません。通常の全体同期では任意項目として除外されます。
 
+コマンドで個別に導入する場合:
+
 ```powershell
 .\scripts\Manage-Skills.ps1 `
   -Action Install -SkillId codex.wpf-polish.visual-check
@@ -211,6 +241,8 @@ WPF 視覚確認アドオンは、対話画面では `wpf-polish` の直下に�
 ```
 
 Codex 向け Modern Web Guidance は、HTML・CSS・ブラウザー API の設計や互換性を調べるための任意スキルです。公式 CLI（`modern-web-guidance@latest`）の実行には Node.js 22 以上が必要です。CLI を呼び出すシェル内でテレメトリを無効化します。
+
+コマンドで個別に導入する場合:
 
 ```powershell
 .\scripts\Manage-Skills.ps1 -Action Install -SkillId codex.modern-web-guidance
@@ -250,6 +282,8 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 ### Browser Reader（任意導入）
 
 `mcp.browser-reader` は、Cloudflare 等の人間確認で弾かれたページや、普段使いの Chrome / Edge 上でログイン済み・他拡張適用後の**生きた DOM** を読み取り専用で確認するための任意パッケージです（`Copy-CodexSkills.ps1` の一括同期には含めず、`Manage-Skills.ps1` から個別導入します）。**網羅的・大量のデータ収集には使用せず、特定の 1〜数ページ限定**で利用します。
+
+コマンドで個別に導入・削除する場合:
 
 ```powershell
 # Antigravity / Codex / Cursor を個別に指定して導入
