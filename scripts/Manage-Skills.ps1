@@ -18,7 +18,9 @@ param(
     [switch]$NonInteractive,
     [switch]$Force,
     [switch]$NoBackup,
-    [switch]$SkipBootstrap
+    [switch]$SkipBootstrap,
+    [switch]$CloseRunningApps,
+    [switch]$SkipCloseApps
 )
 
 Set-StrictMode -Version Latest
@@ -32,7 +34,7 @@ if ($null -ne $SkillId) {
 }
 
 if (-not $NonInteractive -and [string]::IsNullOrWhiteSpace($Action) -and $skillIds.Count -eq 0 -and -not $Reviewer) {
-    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+    Invoke-SkillManagerInteractive -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps
     return
 }
 
@@ -43,4 +45,4 @@ if ($skillIds.Count -eq 0) {
     throw '-SkillId is required for non-interactive operation.'
 }
 
-Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Reviewer $Reviewer -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -NonInteractive:$NonInteractive
+Invoke-SkillManagerOperation -Action $Action -PackageIds $skillIds -RepositoryRoot $repositoryRoot -DestinationRoot $DestinationRoot -Target $Target -Reviewer $Reviewer -Force:$Force -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -NonInteractive:$NonInteractive -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps

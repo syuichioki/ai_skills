@@ -90,6 +90,7 @@ function Get-EnvironmentPendingNotices {
         [AllowEmptyCollection()][string[]]$Targets = @(),
         [AllowEmptyCollection()][string[]]$PackageIds = @(),
         [AllowEmptyCollection()][string[]]$ExtraNotices = @(),
+        [AllowEmptyCollection()][string[]]$RestartedTargets = @(),
         [switch]$SkipEnvironmentProbe
     )
 
@@ -110,10 +111,13 @@ function Get-EnvironmentPendingNotices {
         $effectiveTargets = @('Antigravity', 'Codex', 'Cursor')
     }
 
-    # 1. 再起動案内（今回変更・同期した対象 AI アプリのみ）
+    # 1. 再起動案内（今回変更・同期した対象 AI アプリのうち、自動再起動していないもののみ）
     if ($effectiveTargets.Count -gt 0) {
-        $targetLabel = ($effectiveTargets -join ' / ')
-        & $addUnique "${targetLabel} を再起動して、最新の設定・MCP を反映する"
+        $pendingRestartTargets = @($effectiveTargets | Where-Object { @($RestartedTargets) -notcontains $_ })
+        if ($pendingRestartTargets.Count -gt 0) {
+            $targetLabel = ($pendingRestartTargets -join ' / ')
+            & $addUnique "${targetLabel} を再起動して、最新の設定・MCP を反映する"
+        }
     }
 
     if (-not $SkipEnvironmentProbe) {

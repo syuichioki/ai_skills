@@ -974,7 +974,7 @@ trusted_hash = "sha256:bbb"
         }
         Mock -CommandName Test-IsRealUserProfileRoot -MockWith { $true }
 
-        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.context7') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap
+        Invoke-SkillManagerOperation -Action Install -PackageIds @('mcp.context7') -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -NoBackup -SkipBootstrap -SkipCloseApps
         ($capturedTargets -contains 'Antigravity') | Should Be $true
         ($capturedTargets -contains 'Codex') | Should Be $true
         ($capturedTargets -contains 'Cursor') | Should Be $true

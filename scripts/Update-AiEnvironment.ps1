@@ -6,7 +6,9 @@ param(
     [switch]$SkipCliUpdate,
     [switch]$SkipSkillSync,
     [switch]$NonInteractive,
-    [switch]$NoBackup
+    [switch]$NoBackup,
+    [switch]$CloseRunningApps,
+    [switch]$SkipCloseApps
 )
 
 Set-StrictMode -Version Latest
@@ -25,6 +27,17 @@ Write-Host '=== AI Environment Update ===' -ForegroundColor Cyan
 Write-Host ("Repository:  {0}" -f $repositoryRoot)
 Write-Host ("Destination: {0}" -f $destinationRoot)
 
+# 0. 起動中の AI アプリ（デスクトップ本体）の事前確認・安全終了
+$shutdownResult = Invoke-AiAppShutdownPrompt -Targets @('Antigravity', 'Cursor', 'Codex') -DestinationRoot $destinationRoot -NonInteractive:$NonInteractive -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps -WhatIf:$WhatIfPreference -Notices $notices
+if ($shutdownResult.Action -eq 'Canceled') {
+    return
+}
+
+$syncedTargets = [Collections.Generic.List[string]]::new()
+$syncedPackageIds = [Collections.Generic.List[string]]::new()
+$restartedTargets = @()
+
+try {
 # 1. Node.js >= 24.15.0 の確認・自動導入／切替
 $requiredNode = [version]'24.15.0'
 $nodeVer = Get-SkillCommandVersion -CommandName 'node'
@@ -141,8 +154,6 @@ if (-not $SkipCliUpdate) {
 }
 
 # 3. 導入済み ai_skills パッケージの自動再同期
-$syncedTargets = [Collections.Generic.List[string]]::new()
-$syncedPackageIds = [Collections.Generic.List[string]]::new()
 if (-not $SkipSkillSync) {
     Write-Host "`n--- Sync Installed ai_skills Packages ---" -ForegroundColor Cyan
     $catalog = Get-SkillCatalogModel -RepositoryRoot $repositoryRoot -LoadAllComponents
@@ -167,7 +178,7 @@ if (-not $SkipSkillSync) {
         }
         Write-Host ("[{0}] Reinstalling: {1}" -f $targetName, ($installedIds -join ', '))
         if ($PSCmdlet.ShouldProcess($targetName, "Reinstall packages: $($installedIds -join ', ')")) {
-            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $installedIds -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target $targetName -Force -SkipBootstrap -NoBackup:$NoBackup -NonInteractive:$NonInteractive -SuppressNextSteps
+            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $installedIds -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Target $targetName -Force -SkipBootstrap -SkipCloseApps -NoBackup:$NoBackup -NonInteractive:$NonInteractive -SuppressNextSteps
             if ($targetName -eq 'Codex' -and ($installedIds -contains 'mcp.context-mode') -and $isRealProfile) {
                 [void](Invoke-ContextModeCodexSetup -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
                 if (($installedIds -contains 'mcp.codegraph') -or (Test-CodexCodeGraphInstalled -RepositoryRoot $repositoryRoot -DestinationRoot $destinationRoot -Catalog $catalog)) {
@@ -274,12 +285,18 @@ if (-not $WhatIfPreference) {
 if ($syncedPackageIds.Contains('mcp.browser-reader') -and -not $WhatIfPreference) {
     $notices.Add('Chrome/Edge で chrome://extensions/ を開き、Browser Reader 拡張の「再読み込み」を押す（未登録時は初回読み込み）')
 }
+}
+finally {
+    if (-not $WhatIfPreference -and @($shutdownResult.ClosedDesktopApps).Count -gt 0) {
+        $restartedTargets = @(Restart-ClosedAiApps -ClosedDesktopApps $shutdownResult.ClosedDesktopApps -IncompleteTargets $shutdownResult.IncompleteTargets -Notices $notices)
+    }
+}
 
 if ($WhatIfPreference) {
     Write-Host "`n=== Summary (WhatIf) ===" -ForegroundColor Cyan
     Write-Host 'WhatIf 実行のためファイルは変更していません。' -ForegroundColor Green
 }
 else {
-    $finalItems = @(Get-EnvironmentPendingNotices -DestinationRoot $destinationRoot -Targets $syncedTargets.ToArray() -PackageIds $syncedPackageIds.ToArray() -ExtraNotices $notices.ToArray() -SkipEnvironmentProbe:(-not $isRealProfile))
+    $finalItems = @(Get-EnvironmentPendingNotices -DestinationRoot $destinationRoot -Targets $syncedTargets.ToArray() -PackageIds $syncedPackageIds.ToArray() -ExtraNotices $notices.ToArray() -RestartedTargets $restartedTargets -SkipEnvironmentProbe:(-not $isRealProfile))
     Write-SkillNextStepsChecklist -Items $finalItems
 }

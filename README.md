@@ -41,12 +41,12 @@ git clone https://github.com/syuichioki/ai_skills.git
 cd ai_skills
 ```
 
-最短導入手順（3 ステップ）:
+最短導入手順（2 ステップ）:
 
-1. 起動中の AI アプリ（Antigravity / Cursor / Codex）を閉じる（ファイルロック防止のため）
-2. 初回導入は `Manage-Skills.bat`、更新は `Update-AiEnvironment.bat` をダブルクリックで実行する
+1. 初回導入は `Manage-Skills.bat`、更新は `Update-AiEnvironment.bat` をダブルクリックで実行する
    - `Manage-Skills.bat` の対話画面では、左右矢印キー（`←` / `→`）で対象 AI（Codex / Cursor / Antigravity）を切り替えてパッケージを選び、`Enter` で反映できます（詳細は [Manage-Skills.bat の使い方（対話 UI / CLI）](#manage-skillsbat-の使い方対話-ui--cli)）。
-3. 最後に画面へ表示された「**最後に手動で行うこと（該当分のみ）**」だけ実施する（表示が無ければ完了）
+   - 起動中の AI アプリ（Antigravity / Cursor / Codex のデスクトップアプリ本体）が検出された場合は、**事前確認のうえ終了し、完了後に終了したデスクトップアプリのみ自動で再起動**できます（ファイルロック防止のため。事前に手動で閉じておいても構いません）。
+2. 最後に画面へ表示された「**最後に手動で行うこと（該当分のみ）**」だけ実施する（表示が無ければ完了）
 
 ## 前提環境
 
@@ -176,6 +176,18 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 ```
 
 `-SkipBootstrap` を付けると、不足前提があっても winget / npm による自動導入を行いません（上級者・CI 用）。
+
+#### 起動中 AI アプリの事前確認・終了・自動再起動
+
+`Manage-Skills.bat`（`Manage-Skills.ps1`）、`Update-AiEnvironment.bat`（`Update-AiEnvironment.ps1`）、`Copy-CodexSkills.ps1` では、開始前に変更対象となる起動中の AI アプリ本体（Antigravity / Antigravity IDE / Cursor / Codex のデスクトップアプリ）を検出すると、日本語で確認メッセージを表示します。
+
+- `Y`（終了して続行）を選ぶと、穏やかな終了を試み、残存している本体プロセスは自動で強制終了します。処理完了後は、**閉じる対象になり実際に終了したデスクトップアプリのみ自動で再起動**します。
+- `S`（終了せず続行）を選ぶと、プロセスに触れずそのまま続行します。
+- `C`（中止／既定）を選ぶと、何も変更せずに処理を終了します。
+- 誤終了を避けるため、実行中の CLI や子プロセス（`node.exe` / `python.exe` 等）の個別終了は行いません。ファイルロックが残った場合は既存の警告・最終チェックリストへ残件表示します。
+- 現在のスクリプトを実行している親アプリ（例: Antigravity / Cursor 内の統合ターミナルから実行した場合の親アプリ）は、安全のため自動終了対象から除外して警告表示します。
+- `-CloseRunningApps`: 非対話実行時に確認なしで対象アプリを終了・再起動します。
+- `-SkipCloseApps`: 起動中アプリの検出・終了確認そのものをスキップします。
 
 ### 一括環境更新と自動整備
 

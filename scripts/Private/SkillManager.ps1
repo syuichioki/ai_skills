@@ -24,6 +24,9 @@ if (-not (Get-Command Initialize-BrowserReaderRuntime -ErrorAction SilentlyConti
 if (-not (Get-Command Protect-McpPlaintextSecrets -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'SecretProtection.ps1')
 }
+if (-not (Get-Command Invoke-AiAppShutdownPrompt -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'AiAppProcessManager.ps1')
+}
 . (Join-Path $PSScriptRoot '../../tools/AiPeerReview/ReviewSettings.ps1')
 . (Join-Path $PSScriptRoot 'AiPeerReviewBootstrap.ps1')
 
@@ -1170,6 +1173,9 @@ function Invoke-SkillManagerOperation {
         [switch]$SkipBootstrap,
         [switch]$NonInteractive,
         [switch]$SuppressNextSteps,
+        [switch]$CloseRunningApps,
+        [switch]$SkipCloseApps,
+        [AllowEmptyCollection()][string[]]$RestartedTargets = @(),
         [hashtable]$PreparedReviewers = @{},
         [hashtable]$OperationResult = $null
     )
@@ -1206,276 +1212,312 @@ function Invoke-SkillManagerOperation {
     elseif ($Reviewer) { throw '-Reviewer requires the ai.peer-review package.' }
 
     $notices = [Collections.Generic.List[string]]::new()
-    if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
-        Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -Action $Action -SkipBootstrap:$SkipBootstrap -NonInteractive:$NonInteractive -Notices $notices
-    }
-
-    $packageStates = @()
-    foreach ($id in $operationPackageIds) {
-        $package = $catalog.PackageById[$id]
-        $packageStates += Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Target $Target
-    }
-
-    $backupRoot = Join-Path $destinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    $backupContext = @{}
-    $processedComponentIds = @{}
-    $browserReaderSharedIds = @('component.browser-reader.server', 'component.browser-reader.extension')
-    $browserReaderInstalled = $false
-    $browserReaderRemoved = $false
-    $browserReaderStopped = $false
-
-    $modifiedEntries = @()
-    foreach ($packageState in $packageStates) {
-        foreach ($entry in $packageState.Components) {
-            $state = $entry.Result.State
-            $isModified = ($state -eq 'Changed') -or ($state -eq 'Corrupt') -or ($state -eq 'Partial')
-            if ($isModified) {
-                $modifiedEntries += [pscustomobject]@{
-                    Component = $entry.Component.DisplayName
-                    State = $state
-                    Path = $entry.Result.Path
+    $actionTargets = if ([string]::IsNullOrWhiteSpace($Target)) {
+        @(foreach ($candidateTarget in @('Antigravity', 'Codex', 'Cursor')) {
+            $supportsAny = $false
+            foreach ($pkgId in @($operationPackageIds)) {
+                if ($catalog.PackageById.ContainsKey($pkgId) -and (Test-SkillPackageSupportsTarget -Package $catalog.PackageById[$pkgId] -Target $candidateTarget)) {
+                    $supportsAny = $true
+                    break
                 }
             }
-        }
+            if ($supportsAny) { $candidateTarget }
+        })
+    }
+    else {
+        @($Target)
     }
 
-    if (($modifiedEntries.Count -gt 0) -and (-not $Force)) {
-        if (-not $PromptForForce) {
-            $first = $modifiedEntries[0]
-            throw "$($first.Component) is $($first.State). Use -Force only after reviewing the target: $($first.Path)"
-        }
-
-        Write-Host '差分のある管理対象が検出されました:' -ForegroundColor Yellow
-        foreach ($modified in $modifiedEntries) {
-            Write-Host ("  {0}: {1} ({2})" -f $modified.Component, $modified.State, $modified.Path) -ForegroundColor Yellow
-        }
-
-        $forceConfirmation = Read-Host '差分をバックアップしてForceで上書きしますか？ [y/N]'
-        if ($forceConfirmation -notmatch '^(y|yes)$') {
-            Write-Host 'Canceled.'
+    $shutdownResult = New-AiAppShutdownResult -Action 'Continue'
+    if (-not $SkipCloseApps) {
+        $shutdownResult = Invoke-AiAppShutdownPrompt -Targets $actionTargets -DestinationRoot $destinationRoot -NonInteractive:$NonInteractive -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps -WhatIf:$WhatIfPreference -Notices $notices
+        if ($shutdownResult.Action -eq 'Canceled') {
             if ($null -ne $OperationResult) {
                 $OperationResult['Canceled'] = $true
             }
             return
         }
-
-        $Force = $true
     }
 
-    $reviewCli = $null
-    if ($Reviewer -and -not $SkipBootstrap -and -not $PreparedReviewers.ContainsKey($Reviewer) -and
-        $PSCmdlet.ShouldProcess("$Reviewer CLI", 'Prepare external AI review')) {
-        $reviewCli = Initialize-AiPeerReviewCli -Reviewer $Reviewer
+    $allRestartedTargets = [Collections.Generic.List[string]]::new()
+    foreach ($rt in @($RestartedTargets)) {
+        if (-not [string]::IsNullOrWhiteSpace($rt) -and -not $allRestartedTargets.Contains($rt)) {
+            $allRestartedTargets.Add($rt)
+        }
     }
 
-    # The official CodeGraph installer and prerequisite bootstrap can change external user state.
-    # This transaction only covers managed paths under the selected destination root.
-    $transaction = New-SkillTransaction -DestinationRoot $destinationRoot
-    $transactionCommitted = $false
-    $transactionRolledBack = $false
     try {
+        if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
+            Ensure-SkillPrerequisites -PackageIds $operationPackageIds -Catalog $catalog -Action $Action -SkipBootstrap:$SkipBootstrap -NonInteractive:$NonInteractive -Notices $notices
+        }
+
+        $packageStates = @()
+        foreach ($id in $operationPackageIds) {
+            $package = $catalog.PackageById[$id]
+            $packageStates += Get-SkillPackageState -Package $package -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Target $Target
+        }
+
+        $backupRoot = Join-Path $destinationRoot ('.codex\backups\ai_skills\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $backupContext = @{}
+        $processedComponentIds = @{}
+        $browserReaderSharedIds = @('component.browser-reader.server', 'component.browser-reader.extension')
+        $browserReaderInstalled = $false
+        $browserReaderRemoved = $false
+        $browserReaderStopped = $false
+
+        $modifiedEntries = @()
         foreach ($packageState in $packageStates) {
-            Write-Host ("{0}: {1} [{2}]" -f $packageState.Package.DisplayName, $packageState.State, $Action)
-            $preferInstallerOk = $false
-            if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and [string]::IsNullOrWhiteSpace($Target) -and (Test-PackageHasPreferInstaller -Package $packageState.Package -InstallerName 'CodeGraph')) {
-                try {
-                    $preferInstallerOk = [bool](Invoke-CodeGraphOfficialInstaller)
-                    if ($preferInstallerOk) {
-                        Write-Host '  CodeGraph official installer succeeded; managed MCP merge components that declare SkipIfInstallerSucceeded will be skipped.'
+            foreach ($entry in $packageState.Components) {
+                $state = $entry.Result.State
+                $isModified = ($state -eq 'Changed') -or ($state -eq 'Corrupt') -or ($state -eq 'Partial')
+                if ($isModified) {
+                    $modifiedEntries += [pscustomobject]@{
+                        Component = $entry.Component.DisplayName
+                        State = $state
+                        Path = $entry.Result.Path
                     }
-                }
-                catch {
-                    Write-Host ("  CodeGraph official installer failed; falling back to templates. {0}" -f $_.Exception.Message) -ForegroundColor Yellow
-                    $preferInstallerOk = $false
                 }
             }
+        }
 
-            foreach ($entry in $packageState.Components) {
-                $component = $entry.Component
-                if ($processedComponentIds.ContainsKey($component.Id)) {
-                    continue
-                }
+        if (($modifiedEntries.Count -gt 0) -and (-not $Force)) {
+            if (-not $PromptForForce) {
+                $first = $modifiedEntries[0]
+                throw "$($first.Component) is $($first.State). Use -Force only after reviewing the target: $($first.Path)"
+            }
 
-                $result = $entry.Result
-                $state = $result.State
-                $shouldChange = $true
-                if ($Action -eq 'Install') {
-                    $shouldChange = ($state -ne 'Installed') -and ($state -ne 'Legacy')
-                }
-                elseif ($Action -eq 'Uninstall') {
-                    $shouldChange = $state -ne 'NotInstalled'
-                }
+            Write-Host '差分のある管理対象が検出されました:' -ForegroundColor Yellow
+            foreach ($modified in $modifiedEntries) {
+                Write-Host ("  {0}: {1} ({2})" -f $modified.Component, $modified.State, $modified.Path) -ForegroundColor Yellow
+            }
 
-                $skipForInstaller = $false
-                if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and $preferInstallerOk -and $component.ContainsKey('SkipIfInstallerSucceeded') -and [bool]$component.SkipIfInstallerSucceeded) {
-                    $skipForInstaller = $true
-                    $shouldChange = $false
+            $forceConfirmation = Read-Host '差分をバックアップしてForceで上書きしますか？ [y/N]'
+            if ($forceConfirmation -notmatch '^(y|yes)$') {
+                Write-Host 'Canceled.'
+                if ($null -ne $OperationResult) {
+                    $OperationResult['Canceled'] = $true
                 }
+                return
+            }
 
-                if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and ($component.Id -eq 'component.browser-reader.extension') -and ($state -eq 'MissingRuntime')) {
-                    # 配布ファイル本体は完全一致のため再コピーを省き、トランザクション内で実行時設定のみ再生成する
-                    Write-Host "  repair runtime config for $($component.DisplayName)"
-                    $browserReaderInstalled = $true
-                    $processedComponentIds[$component.Id] = $true
-                    continue
-                }
+            $Force = $true
+        }
 
-                if (-not $shouldChange) {
-                    if ($skipForInstaller) {
-                        Write-Host "  skip $($component.DisplayName) (official installer)"
+        $reviewCli = $null
+        if ($Reviewer -and -not $SkipBootstrap -and -not $PreparedReviewers.ContainsKey($Reviewer) -and
+            $PSCmdlet.ShouldProcess("$Reviewer CLI", 'Prepare external AI review')) {
+            $reviewCli = Initialize-AiPeerReviewCli -Reviewer $Reviewer
+        }
+
+        # The official CodeGraph installer and prerequisite bootstrap can change external user state.
+        # This transaction only covers managed paths under the selected destination root.
+        $transaction = New-SkillTransaction -DestinationRoot $destinationRoot
+        $transactionCommitted = $false
+        $transactionRolledBack = $false
+        try {
+            foreach ($packageState in $packageStates) {
+                Write-Host ("{0}: {1} [{2}]" -f $packageState.Package.DisplayName, $packageState.State, $Action)
+                $preferInstallerOk = $false
+                if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and [string]::IsNullOrWhiteSpace($Target) -and (Test-PackageHasPreferInstaller -Package $packageState.Package -InstallerName 'CodeGraph')) {
+                    try {
+                        $preferInstallerOk = [bool](Invoke-CodeGraphOfficialInstaller)
+                        if ($preferInstallerOk) {
+                            Write-Host '  CodeGraph official installer succeeded; managed MCP merge components that declare SkipIfInstallerSucceeded will be skipped.'
+                        }
                     }
-                    else {
-                        Write-Host "  skip $($component.DisplayName) ($state)"
+                    catch {
+                        Write-Host ("  CodeGraph official installer failed; falling back to templates. {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+                        $preferInstallerOk = $false
                     }
-                    $processedComponentIds[$component.Id] = $true
-                    continue
                 }
 
-                if ($Action -eq 'Uninstall') {
-                    $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $operationPackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Target $Target
-                    if ($shared) {
-                        Write-Host "  keep shared dependency $($component.DisplayName)"
+                foreach ($entry in $packageState.Components) {
+                    $component = $entry.Component
+                    if ($processedComponentIds.ContainsKey($component.Id)) {
+                        continue
+                    }
+
+                    $result = $entry.Result
+                    $state = $result.State
+                    $shouldChange = $true
+                    if ($Action -eq 'Install') {
+                        $shouldChange = ($state -ne 'Installed') -and ($state -ne 'Legacy')
+                    }
+                    elseif ($Action -eq 'Uninstall') {
+                        $shouldChange = $state -ne 'NotInstalled'
+                    }
+
+                    $skipForInstaller = $false
+                    if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and $preferInstallerOk -and $component.ContainsKey('SkipIfInstallerSucceeded') -and [bool]$component.SkipIfInstallerSucceeded) {
+                        $skipForInstaller = $true
+                        $shouldChange = $false
+                    }
+
+                    if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and ($component.Id -eq 'component.browser-reader.extension') -and ($state -eq 'MissingRuntime')) {
+                        # 配布ファイル本体は完全一致のため再コピーを省き、トランザクション内で実行時設定のみ再生成する
+                        Write-Host "  repair runtime config for $($component.DisplayName)"
+                        $browserReaderInstalled = $true
                         $processedComponentIds[$component.Id] = $true
                         continue
                     }
-                }
 
-                $verb = 'Update'
-                if ($Action -eq 'Uninstall') {
-                    $verb = 'Remove'
-                }
-                $targetDescription = "$verb $($component.DisplayName)"
-                if (-not $PSCmdlet.ShouldProcess($result.Path, $targetDescription)) {
+                    if (-not $shouldChange) {
+                        if ($skipForInstaller) {
+                            Write-Host "  skip $($component.DisplayName) (official installer)"
+                        }
+                        else {
+                            Write-Host "  skip $($component.DisplayName) ($state)"
+                        }
+                        $processedComponentIds[$component.Id] = $true
+                        continue
+                    }
+
+                    if ($Action -eq 'Uninstall') {
+                        $shared = Test-ComponentIsShared -ComponentId $component.Id -SelectedPackageIds $operationPackageIds -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Target $Target
+                        if ($shared) {
+                            Write-Host "  keep shared dependency $($component.DisplayName)"
+                            $processedComponentIds[$component.Id] = $true
+                            continue
+                        }
+                    }
+
+                    $verb = 'Update'
+                    if ($Action -eq 'Uninstall') {
+                        $verb = 'Remove'
+                    }
+                    $targetDescription = "$verb $($component.DisplayName)"
+                    if (-not $PSCmdlet.ShouldProcess($result.Path, $targetDescription)) {
+                        $processedComponentIds[$component.Id] = $true
+                        continue
+                    }
+
+                    Save-SkillTransactionPath -Transaction $transaction -Path $result.Path
+                    Backup-SkillPath -Path $result.Path -DestinationRoot $destinationRoot -BackupRoot $backupRoot -Context $backupContext -NoBackup:$NoBackup
+                    if ($Action -eq 'Uninstall') {
+                        if ((-not $browserReaderStopped) -and ($browserReaderSharedIds -contains $component.Id)) {
+                            Stop-BrowserReaderBridge -DestinationRoot $destinationRoot
+                            $browserReaderStopped = $true
+                        }
+                        Remove-SkillComponentContent -Component $component -Result $result
+                        if ($browserReaderSharedIds -contains $component.Id) {
+                            $browserReaderRemoved = $true
+                        }
+                    }
+                    else {
+                        Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot -Reviewer $Reviewer
+                        if ($browserReaderSharedIds -contains $component.Id) {
+                            $browserReaderInstalled = $true
+                        }
+                    }
                     $processedComponentIds[$component.Id] = $true
-                    continue
                 }
+            }
 
-                Save-SkillTransactionPath -Transaction $transaction -Path $result.Path
-                Backup-SkillPath -Path $result.Path -DestinationRoot $destinationRoot -BackupRoot $backupRoot -Context $backupContext -NoBackup:$NoBackup
-                if ($Action -eq 'Uninstall') {
-                    if ((-not $browserReaderStopped) -and ($browserReaderSharedIds -contains $component.Id)) {
-                        Stop-BrowserReaderBridge -DestinationRoot $destinationRoot
-                        $browserReaderStopped = $true
-                    }
-                    Remove-SkillComponentContent -Component $component -Result $result
-                    if ($browserReaderSharedIds -contains $component.Id) {
-                        $browserReaderRemoved = $true
-                    }
+            # 実行時設定の作成・削除をトランザクション内に含め、書き込み失敗時は全コンポーネントをロールバックさせる
+            $brRoot = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
+            $brRuntimeDir = Join-Path $brRoot 'runtime'
+            $brExtConfigPath = Join-Path $brRoot 'extension\config.local.json'
+            if ($browserReaderInstalled) {
+                if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Update Browser Reader runtime config')) {
+                    Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
+                    Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
+                    Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
                 }
-                else {
-                    Install-SkillComponentContent -Component $component -Result $result -RepositoryRoot $RepositoryRoot -Reviewer $Reviewer
-                    if ($browserReaderSharedIds -contains $component.Id) {
-                        $browserReaderInstalled = $true
-                    }
+            }
+            elseif ($browserReaderRemoved) {
+                if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Remove Browser Reader runtime config')) {
+                    Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
+                    Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
+                    Remove-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
                 }
-                $processedComponentIds[$component.Id] = $true
+            }
+
+            $cursorTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Cursor')
+            $codexTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex')
+
+            if ($cursorTargetIncluded -and ($operationPackageIds -contains 'mcp.context-mode')) {
+                # Install / Reinstall / Uninstall のいずれでも廃止済み Cursor フックが残らないよう除去する。
+                [void](Remove-DeprecatedCursorContextModeHooks -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+            }
+            if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
+                $secretTargets = if ([string]::IsNullOrWhiteSpace($Target)) { @('Cursor', 'Codex', 'Antigravity') } else { @($Target) }
+                [void](Protect-McpPlaintextSecrets -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -Targets $secretTargets -NoBackup:$NoBackup -Notices $notices)
+                if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
+                    [void](Ensure-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+                }
+            }
+            elseif ($Action -eq 'Uninstall') {
+                if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
+                    [void](Remove-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+                }
+            }
+
+            $transactionCommitted = $true
+        }
+        catch {
+            $originalMessage = $_.Exception.Message
+            $rollbackErrors = @(Restore-SkillTransaction -Transaction $transaction)
+            if ($rollbackErrors.Count -eq 0) {
+                $transactionRolledBack = $true
+                throw
+            }
+
+            $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
+            throw "配布処理に失敗しました: $originalMessage ロールバックにも失敗しました。スナップショットを確認してください: $($transaction.Root) ($rollbackDetails)"
+        }
+        finally {
+            if ($transactionCommitted -or $transactionRolledBack) {
+                Remove-SkillTransaction -Transaction $transaction
+            }
+            else {
+                Write-Warning "配布処理のロールバックに失敗したため、一時スナップショットを保持しています: $($transaction.Root)"
             }
         }
 
-        # 実行時設定の作成・削除をトランザクション内に含め、書き込み失敗時は全コンポーネントをロールバックさせる
-        $brRoot = Get-BrowserReaderRootPath -DestinationRoot $destinationRoot
-        $brRuntimeDir = Join-Path $brRoot 'runtime'
-        $brExtConfigPath = Join-Path $brRoot 'extension\config.local.json'
         if ($browserReaderInstalled) {
-            if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Update Browser Reader runtime config')) {
-                Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
-                Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
-                Sync-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
-            }
+            Write-BrowserReaderPostInstallNotice -DestinationRoot $destinationRoot
         }
         elseif ($browserReaderRemoved) {
-            if ($PSCmdlet.ShouldProcess($brRuntimeDir, 'Remove Browser Reader runtime config')) {
-                Save-SkillTransactionPath -Transaction $transaction -Path $brRuntimeDir
-                Save-SkillTransactionPath -Transaction $transaction -Path $brExtConfigPath
-                Remove-BrowserReaderRuntimeFiles -DestinationRoot $destinationRoot
+            Write-BrowserReaderPostUninstallNotice -DestinationRoot $destinationRoot
+        }
+
+        if (($backupContext.Count -gt 0) -and (-not $NoBackup)) {
+            Write-Host "Backup created: $backupRoot"
+        }
+
+        if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (-not $SkipBootstrap) -and (-not $WhatIfPreference) -and ($operationPackageIds -contains 'mcp.context-mode') -and ([string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex'))) {
+            # setup の成否にかかわらず、mcp.codegraph 導入済みなら codegraph の UserPromptSubmit フックが残っていることを再保証する
+            [void](Invoke-ContextModeCodexSetup -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+            if (($operationPackageIds -contains 'mcp.codegraph') -or (Test-CodexCodeGraphInstalled -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Catalog $catalog)) {
+                Invoke-EnsureCodeGraphCodexHookSafely -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices
             }
         }
 
-        $cursorTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Cursor')
-        $codexTargetIncluded = [string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex')
-
-        if ($cursorTargetIncluded -and ($operationPackageIds -contains 'mcp.context-mode')) {
-            # Install / Reinstall / Uninstall のいずれでも廃止済み Cursor フックが残らないよう除去する。
-            [void](Remove-DeprecatedCursorContextModeHooks -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
+        if ($reviewCli) {
+            Request-AiPeerReviewAuthentication -Reviewer $Reviewer -Executable $reviewCli -NonInteractive:$NonInteractive
+            $PreparedReviewers[$Reviewer] = $true
         }
-        if ($Action -eq 'Install' -or $Action -eq 'Reinstall') {
-            $secretTargets = if ([string]::IsNullOrWhiteSpace($Target)) { @('Cursor', 'Codex', 'Antigravity') } else { @($Target) }
-            [void](Protect-McpPlaintextSecrets -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -Targets $secretTargets -NoBackup:$NoBackup -Notices $notices)
-            if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
-                [void](Ensure-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
-            }
-        }
-        elseif ($Action -eq 'Uninstall') {
-            if ($codexTargetIncluded -and ($operationPackageIds -contains 'mcp.codegraph')) {
-                [void](Remove-CodeGraphCodexPromptHook -DestinationRoot $destinationRoot -Transaction $transaction -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
-            }
-        }
-
-        $transactionCommitted = $true
-    }
-    catch {
-        $originalMessage = $_.Exception.Message
-        $rollbackErrors = @(Restore-SkillTransaction -Transaction $transaction)
-        if ($rollbackErrors.Count -eq 0) {
-            $transactionRolledBack = $true
-            throw
-        }
-
-        $rollbackDetails = ($rollbackErrors | ForEach-Object { "$($_.Path): $($_.Message)" }) -join '; '
-        throw "配布処理に失敗しました: $originalMessage ロールバックにも失敗しました。スナップショットを確認してください: $($transaction.Root) ($rollbackDetails)"
     }
     finally {
-        if ($transactionCommitted -or $transactionRolledBack) {
-            Remove-SkillTransaction -Transaction $transaction
-        }
-        else {
-            Write-Warning "配布処理のロールバックに失敗したため、一時スナップショットを保持しています: $($transaction.Root)"
-        }
-    }
-
-    if ($browserReaderInstalled) {
-        Write-BrowserReaderPostInstallNotice -DestinationRoot $destinationRoot
-    }
-    elseif ($browserReaderRemoved) {
-        Write-BrowserReaderPostUninstallNotice -DestinationRoot $destinationRoot
-    }
-
-    if (($backupContext.Count -gt 0) -and (-not $NoBackup)) {
-        Write-Host "Backup created: $backupRoot"
-    }
-
-    if (($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (-not $SkipBootstrap) -and (-not $WhatIfPreference) -and ($operationPackageIds -contains 'mcp.context-mode') -and ([string]::IsNullOrWhiteSpace($Target) -or ($Target -eq 'Codex'))) {
-        # setup の成否にかかわらず、mcp.codegraph 導入済みなら codegraph の UserPromptSubmit フックが残っていることを再保証する
-        [void](Invoke-ContextModeCodexSetup -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices)
-        if (($operationPackageIds -contains 'mcp.codegraph') -or (Test-CodexCodeGraphInstalled -RepositoryRoot $RepositoryRoot -DestinationRoot $destinationRoot -Catalog $catalog)) {
-            Invoke-EnsureCodeGraphCodexHookSafely -DestinationRoot $destinationRoot -BackupRoot $backupRoot -BackupContext $backupContext -NoBackup:$NoBackup -Notices $notices
+        if (-not $WhatIfPreference -and @($shutdownResult.ClosedDesktopApps).Count -gt 0) {
+            $didRestart = @(Restart-ClosedAiApps -ClosedDesktopApps $shutdownResult.ClosedDesktopApps -IncompleteTargets $shutdownResult.IncompleteTargets -Notices $notices)
+            foreach ($rt in $didRestart) {
+                if (-not [string]::IsNullOrWhiteSpace($rt) -and -not $allRestartedTargets.Contains($rt)) {
+                    $allRestartedTargets.Add($rt)
+                }
+            }
         }
     }
 
-    if ($reviewCli) {
-        Request-AiPeerReviewAuthentication -Reviewer $Reviewer -Executable $reviewCli -NonInteractive:$NonInteractive
-        $PreparedReviewers[$Reviewer] = $true
+    if ($null -ne $OperationResult) {
+        $OperationResult['Notices'] = $notices.ToArray()
+        $OperationResult['OperationPackageIds'] = $operationPackageIds
     }
 
     if (-not $SuppressNextSteps -and ($Action -eq 'Install' -or $Action -eq 'Reinstall') -and (-not $WhatIfPreference)) {
-        $actionTargets = if ([string]::IsNullOrWhiteSpace($Target)) {
-            @(foreach ($candidateTarget in @('Antigravity', 'Codex', 'Cursor')) {
-                $supportsAny = $false
-                foreach ($pkgId in @($operationPackageIds)) {
-                    if ($catalog.PackageById.ContainsKey($pkgId) -and (Test-SkillPackageSupportsTarget -Package $catalog.PackageById[$pkgId] -Target $candidateTarget)) {
-                        $supportsAny = $true
-                        break
-                    }
-                }
-                if ($supportsAny) { $candidateTarget }
-            })
-        }
-        else {
-            @($Target)
-        }
         $filteredExtra = @($notices | Where-Object { $_ -notmatch '^Skipped prerequisite update \(-SkipBootstrap\):' })
         $isLiveProfile = Test-IsRealUserProfileRoot -DestinationRoot $destinationRoot
-        $checklistItems = @(Get-EnvironmentPendingNotices -DestinationRoot $destinationRoot -Targets $actionTargets -PackageIds $operationPackageIds -ExtraNotices $filteredExtra -SkipEnvironmentProbe:(-not $isLiveProfile))
+        $checklistItems = @(Get-EnvironmentPendingNotices -DestinationRoot $destinationRoot -Targets $actionTargets -PackageIds $operationPackageIds -ExtraNotices $filteredExtra -RestartedTargets $allRestartedTargets.ToArray() -SkipEnvironmentProbe:(-not $isLiveProfile))
         if ($checklistItems.Count -gt 0 -and ($isLiveProfile -or $filteredExtra.Count -gt 0)) {
             Write-SkillNextStepsChecklist -Items $checklistItems
         }
@@ -1587,36 +1629,101 @@ function Invoke-SkillSelectionChanges {
         [switch]$Force,
         [switch]$PromptForForce,
         [switch]$NoBackup,
-        [switch]$SkipBootstrap
+        [switch]$SkipBootstrap,
+        [switch]$CloseRunningApps,
+        [switch]$SkipCloseApps,
+        [switch]$WhatIf,
+        [hashtable]$SelectionResult = $null
     )
 
+    if ($null -ne $SelectionResult) {
+        $SelectionResult['ShutdownCanceled'] = $false
+    }
+    $effectiveWhatIf = [bool]$WhatIf -or [bool]$WhatIfPreference
     # 移行時（例: Codex 削除 + Cursor 導入）に共有コンポーネントとトークンを途中消失させないため、全ターゲット横断でフェーズ順に実行する
+    $allTargets = @($TargetChanges.Items | ForEach-Object { [string]$_.Target } | Select-Object -Unique)
+
+    $sharedNotices = [Collections.Generic.List[string]]::new()
+    $shutdownResult = Invoke-AiAppShutdownPrompt -Targets $allTargets -DestinationRoot $DestinationRoot -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps -WhatIf:$effectiveWhatIf -Notices $sharedNotices
+    if ($shutdownResult.Action -eq 'Canceled') {
+        if ($null -ne $SelectionResult) {
+            $SelectionResult['ShutdownCanceled'] = $true
+        }
+        return
+    }
+
     $preparedReviewers = @{}
-    foreach ($item in @($TargetChanges.Items)) {
-        if ($item.Changes.InstallIds.Count -gt 0) {
-            $opResult = @{}
-            $reviewer = if ($item.Changes.InstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
-            Invoke-SkillManagerOperation -Action Install -PackageIds $item.Changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
-            if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
-                Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
-                return
+    $syncedTargets = [Collections.Generic.List[string]]::new()
+    $syncedPackageIds = [Collections.Generic.List[string]]::new()
+    $restartedTargets = @()
+    try {
+        foreach ($item in @($TargetChanges.Items)) {
+            if ($item.Changes.InstallIds.Count -gt 0) {
+                $opResult = @{}
+                $reviewer = if ($item.Changes.InstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
+                Invoke-SkillManagerOperation -Action Install -PackageIds $item.Changes.InstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -SkipCloseApps -SuppressNextSteps -WhatIf:$effectiveWhatIf -OperationResult $opResult
+                if ($opResult.ContainsKey('Notices')) {
+                    foreach ($n in @($opResult['Notices'])) { $sharedNotices.Add([string]$n) }
+                }
+                if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
+                    Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
+                    return
+                }
+                $tName = [string]$item.Target
+                if (-not $syncedTargets.Contains($tName)) { $syncedTargets.Add($tName) }
+                $ids = if ($opResult.ContainsKey('OperationPackageIds')) { @($opResult['OperationPackageIds']) } else { @($item.Changes.InstallIds) }
+                foreach ($pidItem in $ids) {
+                    if (-not $syncedPackageIds.Contains([string]$pidItem)) { $syncedPackageIds.Add([string]$pidItem) }
+                }
+            }
+        }
+        foreach ($item in @($TargetChanges.Items)) {
+            if ($item.Changes.ReinstallIds.Count -gt 0) {
+                $opResult = @{}
+                $reviewer = if ($item.Changes.ReinstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
+                Invoke-SkillManagerOperation -Action Reinstall -PackageIds $item.Changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -SkipCloseApps -SuppressNextSteps -WhatIf:$effectiveWhatIf -OperationResult $opResult
+                if ($opResult.ContainsKey('Notices')) {
+                    foreach ($n in @($opResult['Notices'])) { $sharedNotices.Add([string]$n) }
+                }
+                if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
+                    Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
+                    return
+                }
+                $tName = [string]$item.Target
+                if (-not $syncedTargets.Contains($tName)) { $syncedTargets.Add($tName) }
+                $ids = if ($opResult.ContainsKey('OperationPackageIds')) { @($opResult['OperationPackageIds']) } else { @($item.Changes.ReinstallIds) }
+                foreach ($pidItem in $ids) {
+                    if (-not $syncedPackageIds.Contains([string]$pidItem)) { $syncedPackageIds.Add([string]$pidItem) }
+                }
+            }
+        }
+        foreach ($item in @($TargetChanges.Items)) {
+            if ($item.Changes.UninstallIds.Count -gt 0) {
+                $opResult = @{}
+                Invoke-SkillManagerOperation -Action Uninstall -PackageIds $item.Changes.UninstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -SkipCloseApps -SuppressNextSteps -WhatIf:$effectiveWhatIf -OperationResult $opResult
+                if ($opResult.ContainsKey('Notices')) {
+                    foreach ($n in @($opResult['Notices'])) { $sharedNotices.Add([string]$n) }
+                }
             }
         }
     }
-    foreach ($item in @($TargetChanges.Items)) {
-        if ($item.Changes.ReinstallIds.Count -gt 0) {
-            $opResult = @{}
-            $reviewer = if ($item.Changes.ReinstallIds -contains 'ai.peer-review') { [string]$Reviewers[$item.Target] } else { '' }
-            Invoke-SkillManagerOperation -Action Reinstall -PackageIds $item.Changes.ReinstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Reviewer $reviewer -PreparedReviewers $preparedReviewers -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -OperationResult $opResult
-            if ($opResult.ContainsKey('Canceled') -and [bool]$opResult['Canceled']) {
-                Write-Host 'Canceled remaining selection changes.' -ForegroundColor Yellow
-                return
-            }
+    finally {
+        if (-not $effectiveWhatIf -and @($shutdownResult.ClosedDesktopApps).Count -gt 0) {
+            $restartedTargets = @(Restart-ClosedAiApps -ClosedDesktopApps $shutdownResult.ClosedDesktopApps -IncompleteTargets $shutdownResult.IncompleteTargets -Notices $sharedNotices)
         }
-    }
-    foreach ($item in @($TargetChanges.Items)) {
-        if ($item.Changes.UninstallIds.Count -gt 0) {
-            Invoke-SkillManagerOperation -Action Uninstall -PackageIds $item.Changes.UninstallIds -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target ([string]$item.Target) -Force:$Force -PromptForForce:$PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
+
+        if (-not $effectiveWhatIf) {
+            $filteredExtra = @($sharedNotices | Where-Object { $_ -notmatch '^Skipped prerequisite update \(-SkipBootstrap\):' })
+            $isLiveProfile = Test-IsRealUserProfileRoot -DestinationRoot $DestinationRoot
+            if ($syncedTargets.Count -gt 0) {
+                $checklistItems = @(Get-EnvironmentPendingNotices -DestinationRoot $DestinationRoot -Targets $syncedTargets.ToArray() -PackageIds $syncedPackageIds.ToArray() -ExtraNotices $filteredExtra -RestartedTargets $restartedTargets -SkipEnvironmentProbe:(-not $isLiveProfile))
+                if ($checklistItems.Count -gt 0 -and ($isLiveProfile -or $filteredExtra.Count -gt 0)) {
+                    Write-SkillNextStepsChecklist -Items $checklistItems
+                }
+            }
+            elseif ($filteredExtra.Count -gt 0) {
+                Write-SkillNextStepsChecklist -Items $filteredExtra
+            }
         }
     }
 }
@@ -1648,7 +1755,7 @@ function Read-AiPeerReviewer {
 }
 
 function Invoke-SkillManagerInteractive {
-    param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target, [switch]$Force, [switch]$NoBackup, [switch]$SkipBootstrap)
+    param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$DestinationRoot, [AllowEmptyString()][ValidateSet('', 'Codex', 'Cursor', 'Antigravity')][string]$Target, [switch]$Force, [switch]$NoBackup, [switch]$SkipBootstrap, [switch]$CloseRunningApps, [switch]$SkipCloseApps)
     $catalog = Get-SkillCatalogModel -RepositoryRoot $RepositoryRoot -LoadAllComponents
     $targets = @('Codex', 'Cursor', 'Antigravity')
     $targetIndex = if ([string]::IsNullOrWhiteSpace($Target)) { 0 } else { [Array]::IndexOf($targets, $Target) }
@@ -1739,12 +1846,15 @@ function Invoke-SkillManagerInteractive {
                     $targetList = (@($allChanges.Items | ForEach-Object { [string]$_.Target }) -join ', ')
                     $confirmation = if (-not $reviewSelectionCanceled) { Read-Host "Execute for ${targetList}? [y/N]" }
                     if ($confirmation -match '^(y|yes)$') {
-                        Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Reviewers $reviewers -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap
-                        foreach ($loadedTarget in @($selectionStates.Keys)) {
-                            $selectionStates[$loadedTarget] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $loadedTarget
+                        $selectionResult = @{}
+                        Invoke-SkillSelectionChanges -TargetChanges $allChanges -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Reviewers $reviewers -Force:$Force -PromptForForce -NoBackup:$NoBackup -SkipBootstrap:$SkipBootstrap -CloseRunningApps:$CloseRunningApps -SkipCloseApps:$SkipCloseApps -WhatIf:$WhatIfPreference -SelectionResult $selectionResult
+                        if (-not [bool]$selectionResult['ShutdownCanceled']) {
+                            foreach ($loadedTarget in @($selectionStates.Keys)) {
+                                $selectionStates[$loadedTarget] = New-SkillPackageSelectionState -Catalog $catalog -RepositoryRoot $RepositoryRoot -DestinationRoot $DestinationRoot -Target $loadedTarget
+                            }
+                            $state = $selectionStates[$activeTarget]
+                            $selectionMessage = $null
                         }
-                        $state = $selectionStates[$activeTarget]
-                        $selectionMessage = $null
                     }
                     else { Write-Host 'Canceled.' }
                     [void](Read-Host 'Press Enter to continue')

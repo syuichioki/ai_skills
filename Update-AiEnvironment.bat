@@ -2,7 +2,7 @@
 setlocal
 chcp 65001 >nul
 
-echo [案内] Antigravity / Cursor / Codex を閉じてから実行すると、uv の更新まで一括で完了します。
+echo [案内] 起動中の Antigravity / Cursor / Codex は開始前に終了確認を行います。
 echo.
 
 where.exe /Q pwsh.exe >nul 2>&1
