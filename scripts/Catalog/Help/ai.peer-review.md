@@ -24,4 +24,4 @@ Codex では `$ai-peer-review`、Cursor と Antigravity では `/ai-peer-review`
 
 ## 必要なもの
 
-PowerShell 7、Git、.NET 10 SDK、.NET 10 Windows Desktop Runtime、選択した AI の CLI とログイン状態が必要です。実行時は共通の `AiRunner.Cli.exe` と WPF 進捗ビューア（`AiRunner.Progress.exe`）で Antigravity / Codex / Cursor の実行状況をリアルタイム表示できます。
+PowerShell 7、Git、.NET 10 以降の SDK、.NET 10 以降の Windows Desktop Runtime、選択した AI の CLI とログイン状態が必要です。実行時は共通の `AiRunner.Cli.exe` と WPF 進捗ビューア（`AiRunner.Progress.exe`）で Antigravity / Codex / Cursor の実行状況をリアルタイム表示できます。

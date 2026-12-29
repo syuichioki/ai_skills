@@ -616,3 +616,25 @@ Describe 'Prerequisite bootstrap planning' {
         $nullPlan.Count | Should Be 0
     }
 }
+
+Describe 'Dotnet version list check' {
+    It 'SDK一覧でメジャーバージョン10以上を判定できる' {
+        Test-DotnetVersionListHasMinimumMajor -Lines @('10.0.100 [C:\Program Files\dotnet\sdk]') -MinimumMajor 10 | Should Be $true
+        Test-DotnetVersionListHasMinimumMajor -Lines @('11.0.101 [C:\Program Files\dotnet\sdk]') -MinimumMajor 10 | Should Be $true
+        Test-DotnetVersionListHasMinimumMajor -Lines @('10.0.100-preview.1 [C:\Program Files\dotnet\sdk]') -MinimumMajor 10 | Should Be $true
+        Test-DotnetVersionListHasMinimumMajor -Lines @('9.0.321 [C:\Program Files\dotnet\sdk]', '11.0.101 [C:\Program Files\dotnet\sdk]') -MinimumMajor 10 | Should Be $true
+
+        Test-DotnetVersionListHasMinimumMajor -Lines @('9.0.321 [C:\Program Files\dotnet\sdk]') -MinimumMajor 10 | Should Be $false
+        Test-DotnetVersionListHasMinimumMajor -Lines $null -MinimumMajor 10 | Should Be $false
+        Test-DotnetVersionListHasMinimumMajor -Lines @() -MinimumMajor 10 | Should Be $false
+    }
+
+    It 'ランタイム一覧で指定プレフィックスのメジャーバージョン10以上を判定できる' {
+        Test-DotnetVersionListHasMinimumMajor -Lines @('Microsoft.WindowsDesktop.App 10.0.16 [C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App]') -MinimumMajor 10 -Prefix 'Microsoft.WindowsDesktop.App' | Should Be $true
+        Test-DotnetVersionListHasMinimumMajor -Lines @('Microsoft.WindowsDesktop.App 11.0.1 [C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App]') -MinimumMajor 10 -Prefix 'Microsoft.WindowsDesktop.App' | Should Be $true
+        Test-DotnetVersionListHasMinimumMajor -Lines @(
+            'Microsoft.WindowsDesktop.App 9.0.23 [C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App]'
+            'Microsoft.NETCore.App 11.0.1 [C:\Program Files\dotnet\shared\Microsoft.NETCore.App]'
+        ) -MinimumMajor 10 -Prefix 'Microsoft.WindowsDesktop.App' | Should Be $false
+    }
+}

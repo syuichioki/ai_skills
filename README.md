@@ -55,7 +55,7 @@ cd ai_skills
 | OS | Windows 10（バージョン 1809 以降）または Windows 11 の x64 版（winget / .NET 10 / PowerShell 7 / Node.js 24 の要件上、Windows 8.1 以前は非対応） |
 | PowerShell | Windows PowerShell 5.1 または PowerShell 7（外部 AI レビュー実行には PowerShell 7 必須） |
 | Git | 必須（`mcp.serena` 導入時は自動導入対象） |
-| .NET | .NET 10 SDK および .NET 10 Windows Desktop Runtime（外部 AI レビュー CLI / WPF 進捗ビューア用） |
+| .NET | .NET 10 以降の SDK および Windows Desktop Runtime（外部 AI レビュー CLI / WPF 進捗ビューア用） |
 | Node.js | `mcp.context-mode` v2.2 以降は **24.15.0 以上**、`mcp.codegraph` / `codex.modern-web-guidance` は **22.0.0 以上** |
 | パッケージ管理 | winget（App Installer） |
 
@@ -86,7 +86,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 | `mcp.context7` | Codex / Cursor / Antigravity | 必須 | Context7 Remote HTTP MCP 統合（外部ライブラリ最新文書） | なし（`https://mcp.context7.com/mcp` 接続） |
 | `mcp.codegraph` | Codex / Cursor / Antigravity | 必須 | CodeGraph MCP 統合（呼出関係・影響範囲の解析） | Node.js 22.0.0 以上、`@colbymchenry/codegraph` |
 | `mcp.browser-reader` | Codex / Cursor / Antigravity | 任意 | 実ブラウザ経由の読み取り専用ページ読取・DOM 調査 | Node.js LTS、Google Chrome または Microsoft Edge |
-| `ai.peer-review` | Codex / Cursor / Antigravity | 任意 | 選んだ別 AI に作業中の差分をレビュー依頼 | PowerShell 7、Git、.NET 10 SDK / Desktop Runtime、依頼先 CLI |
+| `ai.peer-review` | Codex / Cursor / Antigravity | 任意 | 選んだ別 AI に作業中の差分をレビュー依頼 | PowerShell 7、Git、.NET 10 以降の SDK / Desktop Runtime、依頼先 CLI |
 
 ## セットアップと個別管理
 
@@ -236,7 +236,7 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 Install／Reinstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`、または `agy`）がなければ、公式インストーラーで自動導入します。初回認証が必要な場合は認証画面を開き、インストールログにも案内を表示します。`-NonInteractive` ではログに認証コマンドを表示し、`-SkipBootstrap` では CLI の自動導入と認証確認を省略します。
 
-レビューの実行には PowerShell 7、Git、.NET 10 SDK、.NET 10 Windows Desktop Runtime が必要です。実行時は共通の `AiRunner.Cli.exe` と常時最前面の WPF 進捗ビューア（`AiRunner.Progress.exe`）が起動し、Antigravity / Codex / Cursor いずれの実行状況もリアルタイムに表示されます。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って 1 回だけ再試行します。
+レビューの実行には PowerShell 7、Git、.NET 10 以降の SDK、.NET 10 以降の Windows Desktop Runtime が必要です。実行時は共通の `AiRunner.Cli.exe` と常時最前面の WPF 進捗ビューア（`AiRunner.Progress.exe`）が起動し、Antigravity / Codex / Cursor いずれの実行状況もリアルタイムに表示されます。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って 1 回だけ再試行します。
 
 ### WPF スキル群と Modern Web Guidance
 

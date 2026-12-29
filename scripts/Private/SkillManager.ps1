@@ -611,11 +611,35 @@ function Remove-EmptySkillDirectories {
     }
 }
 
+function Test-DotnetVersionListHasMinimumMajor {
+    param(
+        [AllowNull()][string[]]$Lines,
+        [Parameter(Mandatory)][int]$MinimumMajor,
+        [string]$Prefix = ''
+    )
+    $pattern = if ([string]::IsNullOrEmpty($Prefix)) {
+        '^\s*(\d+)\.'
+    }
+    else {
+        '^\s*' + [regex]::Escape($Prefix) + '\s+(\d+)\.'
+    }
+    foreach ($line in @($Lines)) {
+        if ($null -eq $line) { continue }
+        $match = [regex]::Match([string]$line, $pattern)
+        if ($match.Success -and [int]$match.Groups[1].Value -ge $MinimumMajor) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Publish-AiRunnerTools {
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][hashtable]$Component)
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK 10 is required to publish AiRunner.' }
-    if (-not ((& dotnet --list-sdks) -match '^10\.')) { throw 'dotnet SDK 10 is required to publish AiRunner.' }
-    if (-not ((& dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 10\.')) { throw '.NET 10 Windows Desktop Runtime is required to run AiRunner.Progress.' }
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK 10 or later is required to publish AiRunner.' }
+    $sdks = @(& dotnet --list-sdks)
+    if (-not (Test-DotnetVersionListHasMinimumMajor -Lines $sdks -MinimumMajor 10)) { throw 'dotnet SDK 10 or later is required to publish AiRunner.' }
+    $runtimes = @(& dotnet --list-runtimes)
+    if (-not (Test-DotnetVersionListHasMinimumMajor -Lines $runtimes -MinimumMajor 10 -Prefix 'Microsoft.WindowsDesktop.App')) { throw '.NET 10 or later Windows Desktop Runtime is required to run AiRunner.Progress.' }
     $staging = Join-Path ([IO.Path]::GetTempPath()) ('ai-runner-publish-' + [guid]::NewGuid().ToString('N'))
     try {
         New-Item -ItemType Directory -Force -Path $staging | Out-Null
