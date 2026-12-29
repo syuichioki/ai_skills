@@ -1,15 +1,15 @@
 # ai_skills
 
-![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4?logo=windows&logoColor=white)
+![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?logo=windows&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Windows x64** 環境で **Codex / Cursor / Antigravity** のスキル、MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph / Browser Reader）、および外部 AI ピアレビュー（WPF 進捗ビューア付き）を一元管理するローカルツールセットです。
+**Windows x64（Windows 10 バージョン 1809 以降または Windows 11）** 環境で **Codex / Cursor / Antigravity** のスキル、MCP 開発ツール（Serena / Context Mode / Context7 / CodeGraph / Browser Reader）、および外部 AI ピアレビュー（WPF 進捗ビューア付き）を一元管理するローカルツールセットです。
 
-> A Windows x64 toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), and external AI peer reviews with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; issues are open (no guarantee of response or fix), while external pull requests are not accepted (feel free to fork under the MIT License).
+> A Windows x64 (Windows 10 1809+ or Windows 11) toolkit for managing skills, MCP integrations (Serena, Context Mode, Context7, CodeGraph, Browser Reader), and external AI peer reviews with a live WPF progress viewer across Codex, Cursor, and Antigravity. Personal toolkit shared as-is; issues are open (no guarantee of response or fix), while external pull requests are not accepted (feel free to fork under the MIT License).
 
 ## 利用前の注意・免責
 
-- **Windows x64 専用**です。Linux / macOS では動作検証を行っていません。
+- **Windows x64 専用（Windows 10 バージョン 1809 以降または Windows 11）**です。32 ビット版 Windows、Windows 7 / 8 / 8.1、Linux / macOS には対応していません（動作検証も行っていません）。
 - **個人および知人向け共有**を目的とした公開リポジトリであり、**現状有姿（AS-IS）・無保証**で提供しています（詳細は [LICENSE](LICENSE) を参照）。
 - **外部からの Pull Request および個別サポートは受け付けていません**。バグ報告や要望などは GitHub Issues から投稿できますが、返信や対応の保証はありません。変更やカスタマイズが必要な場合は、MIT License の範囲でご自身で **Fork** してご利用ください（[CONTRIBUTING.md](CONTRIBUTING.md)）。
 - 連携する外部 AI CLI や MCP サーバーの仕様変更・バージョン差異により、期待どおり動作しない場合があります。導入時は自動でバックアップを作成しますが、必要に応じて `-WhatIf` や `-SkipBootstrap` を併用してください。
@@ -52,7 +52,7 @@ cd ai_skills
 
 | 項目 | 要件・備考 |
 |---|---|
-| OS | Windows x64 |
+| OS | Windows 10（バージョン 1809 以降）または Windows 11 の x64 版（winget / .NET 10 / PowerShell 7 / Node.js 24 の要件上、Windows 8.1 以前は非対応） |
 | PowerShell | Windows PowerShell 5.1 または PowerShell 7（外部 AI レビュー実行には PowerShell 7 必須） |
 | Git | 必須（`mcp.serena` 導入時は自動導入対象） |
 | .NET | .NET 10 SDK および .NET 10 Windows Desktop Runtime（外部 AI レビュー CLI / WPF 進捗ビューア用） |
