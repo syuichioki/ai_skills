@@ -508,6 +508,290 @@ function Sync-ProcessEnvironmentFromRegistry {
     catch { }
 }
 
+function Initialize-DetachedProcessLauncherType {
+    if ('AiSkills.DetachedProcessLauncher' -as [type]) {
+        return
+    }
+
+    $source = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AiSkills {
+    public static class DetachedProcessLauncher {
+        private const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
+        private const uint CREATE_NO_WINDOW = 0x08000000;
+        private const uint WAIT_OBJECT_0 = 0x00000000;
+        private const uint WAIT_TIMEOUT = 0x00000102;
+
+        public sealed class LaunchResult {
+            public bool Created { get; set; }
+            public bool TimedOut { get; set; }
+            public int Win32Error { get; set; }
+            public int ExitCode { get; set; }
+            public int ProcessId { get; set; }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFO {
+            public int cb;
+            public string lpReserved;
+            public string lpDesktop;
+            public string lpTitle;
+            public int dwX;
+            public int dwY;
+            public int dwXSize;
+            public int dwYSize;
+            public int dwXCountChars;
+            public int dwYCountChars;
+            public int dwFillAttribute;
+            public int dwFlags;
+            public short wShowWindow;
+            public short cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public int dwProcessId;
+            public int dwThreadId;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcessW(
+            string lpApplicationName,
+            StringBuilder lpCommandLine,
+            IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes,
+            bool bInheritHandles,
+            uint dwCreationFlags,
+            IntPtr lpEnvironment,
+            string lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo,
+            out PROCESS_INFORMATION lpProcessInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+        public static LaunchResult RunNoWindow(string applicationName, string commandLine, int timeoutMs) {
+            var si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            // SW_HIDE を設定しないことで、中間ランチャーから起動される GUI アプリの通常表示を妨げない
+            si.dwFlags = 0;
+
+            PROCESS_INFORMATION pi = new PROCESS_INFORMATION();
+            var cmdBuilder = new StringBuilder(commandLine ?? string.Empty);
+
+            // bInheritHandles = false と CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP により、
+            // 親コンソールと標準ハンドルを切り離したまま同期済み環境変数を継承する
+            bool created = CreateProcessW(
+                applicationName,
+                cmdBuilder,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                false,
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                IntPtr.Zero,
+                null,
+                ref si,
+                out pi);
+
+            if (!created) {
+                return new LaunchResult {
+                    Created = false,
+                    TimedOut = false,
+                    Win32Error = Marshal.GetLastWin32Error(),
+                    ExitCode = -1
+                };
+            }
+
+            try {
+                uint waitDuration = timeoutMs > 0 ? (uint)timeoutMs : 0u;
+                uint waitResult = WaitForSingleObject(pi.hProcess, waitDuration);
+                if (waitResult == WAIT_TIMEOUT) {
+                    // タイムアウト後に中間ランチャーが残存して後からアプリを起動する食い違いを防ぐため、確実に停止させる
+                    TerminateProcess(pi.hProcess, 1u);
+                    WaitForSingleObject(pi.hProcess, 3000u);
+                    return new LaunchResult {
+                        Created = true,
+                        TimedOut = true,
+                        Win32Error = 0,
+                        ExitCode = -1,
+                        ProcessId = pi.dwProcessId
+                    };
+                }
+                if (waitResult != WAIT_OBJECT_0) {
+                    return new LaunchResult {
+                        Created = true,
+                        TimedOut = false,
+                        Win32Error = Marshal.GetLastWin32Error(),
+                        ExitCode = -1,
+                        ProcessId = pi.dwProcessId
+                    };
+                }
+
+                uint exitCode;
+                if (!GetExitCodeProcess(pi.hProcess, out exitCode)) {
+                    return new LaunchResult {
+                        Created = true,
+                        TimedOut = false,
+                        Win32Error = Marshal.GetLastWin32Error(),
+                        ExitCode = -1,
+                        ProcessId = pi.dwProcessId
+                    };
+                }
+
+                return new LaunchResult {
+                    Created = true,
+                    TimedOut = false,
+                    Win32Error = 0,
+                    ExitCode = unchecked((int)exitCode),
+                    ProcessId = pi.dwProcessId
+                };
+            }
+            finally {
+                if (pi.hThread != IntPtr.Zero) { CloseHandle(pi.hThread); }
+                if (pi.hProcess != IntPtr.Zero) { CloseHandle(pi.hProcess); }
+            }
+        }
+    }
+}
+'@
+
+    Add-Type -TypeDefinition $source -Language CSharp -ErrorAction Stop
+}
+
+function Get-DetachedLauncherPowerShellPath {
+    # MSIX 版 pwsh.exe の App Execution Alias を避けるため、System32 の Windows PowerShell 実バイナリを優先する
+    $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $windowsPowerShell -PathType Leaf) {
+        return $windowsPowerShell
+    }
+    return [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+}
+
+function Start-DetachedDesktopExecutable {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [int]$TimeoutMs = 10000
+    )
+
+    Initialize-DetachedProcessLauncherType
+    $launcherExe = Get-DetachedLauncherPowerShellPath
+
+    # 中間ランチャー自身は即終了させ、一時受け渡し変数はアプリ起動前に消去し、
+    # powershell.exe 起動時に再構成された PSModulePath も呼び出し元の値へ戻す
+    $helperScript = @'
+$target = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')
+$hasOrigPsMod = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', 'Process')
+$origPsMod = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', 'Process')
+[Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $null, 'Process')
+[Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', $null, 'Process')
+[Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', $null, 'Process')
+if ($hasOrigPsMod -eq '1') {
+    [Environment]::SetEnvironmentVariable('PSModulePath', $origPsMod, 'Process')
+}
+elseif ($hasOrigPsMod -eq '0') {
+    [Environment]::SetEnvironmentVariable('PSModulePath', $null, 'Process')
+}
+if ([string]::IsNullOrWhiteSpace($target)) { exit 2 }
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $target
+$workDir = [IO.Path]::GetDirectoryName($target)
+if (-not [string]::IsNullOrWhiteSpace($workDir)) { $psi.WorkingDirectory = $workDir }
+$psi.UseShellExecute = $false
+try {
+    $proc = [Diagnostics.Process]::Start($psi)
+    if ($null -eq $proc) { exit 3 }
+    $proc.Dispose()
+    exit 0
+}
+catch [ComponentModel.Win32Exception] {
+    # 740（昇格要求）は UAC 応答待ちでタイムアウトさせないよう親プロセス側へ返す
+    exit (10000 + [Math]::Abs($_.Exception.NativeErrorCode))
+}
+catch {
+    exit 1
+}
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($helperScript))
+    # -EncodedCommand には実行ポリシーが適用されないため、PSExecutionPolicyPreference=Bypass が継承されないよう指定しない
+    $commandLine = "`"$launcherExe`" -NoProfile -NonInteractive -EncodedCommand $encoded"
+
+    $prevTargetEnv = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', 'Process')
+    $prevHasPsModEnv = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', 'Process')
+    $prevOrigPsModEnv = [Environment]::GetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', 'Process')
+    $currentPsMod = [Environment]::GetEnvironmentVariable('PSModulePath', 'Process')
+    $hasCurrentPsMod = if ($null -ne $currentPsMod) { '1' } else { '0' }
+    try {
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $FilePath, 'Process')
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', $hasCurrentPsMod, 'Process')
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', $currentPsMod, 'Process')
+        $result = [AiSkills.DetachedProcessLauncher]::RunNoWindow($launcherExe, $commandLine, $TimeoutMs)
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_LAUNCH_TARGET', $prevTargetEnv, 'Process')
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_HAS_PSMODULEPATH', $prevHasPsModEnv, 'Process')
+        [Environment]::SetEnvironmentVariable('AI_SKILLS_DETACHED_ORIG_PSMODULEPATH', $prevOrigPsModEnv, 'Process')
+    }
+
+    if (-not $result.Created) {
+        $win32Msg = ([ComponentModel.Win32Exception]::new($result.Win32Error)).Message
+        throw "分離起動ランチャーの開始に失敗しました（Win32 エラー $($result.Win32Error): $win32Msg）。"
+    }
+    if ($result.TimedOut) {
+        throw "分離起動ランチャーの完了待機がタイムアウトしたため停止しました（${TimeoutMs}ms）: $FilePath"
+    }
+    if ($result.ExitCode -eq 10740) {
+        # Win32 エラー 740（昇格要求）は UAC 応答を待つ必要があるため、シェル経由起動を親プロセスでタイムアウトなしに実行する
+        $elevatedPsi = New-Object System.Diagnostics.ProcessStartInfo
+        $elevatedPsi.FileName = $FilePath
+        $elevatedWorkDir = [IO.Path]::GetDirectoryName($FilePath)
+        if (-not [string]::IsNullOrWhiteSpace($elevatedWorkDir)) {
+            $elevatedPsi.WorkingDirectory = $elevatedWorkDir
+        }
+        $elevatedPsi.UseShellExecute = $true
+        try {
+            $elevatedProc = [Diagnostics.Process]::Start($elevatedPsi)
+            if ($null -eq $elevatedProc) {
+                throw "昇格起動に失敗しました（プロセスハンドルを取得できませんでした）: $FilePath"
+            }
+            $elevatedProc.Dispose()
+            return
+        }
+        catch [ComponentModel.Win32Exception] {
+            throw "昇格起動に失敗しました（Win32 エラー $($_.Exception.NativeErrorCode): $($_.Exception.Message)）: $FilePath"
+        }
+    }
+    if ($result.ExitCode -ne 0) {
+        if ($result.ExitCode -ge 10000) {
+            $win32Code = $result.ExitCode - 10000
+            $win32Msg = ([ComponentModel.Win32Exception]::new($win32Code)).Message
+            throw "分離起動に失敗しました（Win32 エラー ${win32Code}: $win32Msg）: $FilePath"
+        }
+        if ($result.ExitCode -eq -1 -and $result.Win32Error -ne 0) {
+            $win32Msg = ([ComponentModel.Win32Exception]::new($result.Win32Error)).Message
+            throw "分離起動ランチャーの監視に失敗しました（Win32 エラー $($result.Win32Error): $win32Msg）: $FilePath"
+        }
+        throw "分離起動ランチャーが異常終了しました（終了コード $($result.ExitCode)）: $FilePath"
+    }
+}
+
 function Start-AiAppDesktopProcess {
     param([Parameter(Mandatory)]$AppInfo)
 
@@ -537,7 +821,7 @@ function Start-AiAppDesktopProcess {
         throw "起動用実行ファイルが見つかりません: $exePath"
     }
     Sync-ProcessEnvironmentFromRegistry
-    Start-Process -FilePath $exePath -ErrorAction Stop | Out-Null
+    Start-DetachedDesktopExecutable -FilePath $exePath
 }
 
 function Restart-ClosedAiApps {
