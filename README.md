@@ -234,6 +234,8 @@ Node.js / Git の自動導入には winget（App Installer）が必要です。
 
 レビューするときは Codex で `$ai-peer-review`、Cursor または Antigravity で `/ai-peer-review` を明示的に呼び出します。依頼元は現在のチャットから変更の目的・経緯・制約を要約し、Git 作業ツリーの未コミット差分と一緒に選択済みの AI に渡します。必要に応じてレビュー対象ファイルや比較元コミットを依頼文に含めます。依頼元が指摘を修正した場合は、修正内容と理由を要約に追記して、同じ AI に 1 回だけ再レビューを依頼します。
 
+外部AIレビュー専用セッションは、認証情報の可能性がある差分・ファイル名・要約を検出すると送信前に中止します。MCP は既定で禁止し、通常の開発用 MCP は変更しません。明示的な拒否ルールに非対応の旧 Cursor CLI ではレビューを中止します（対応 CLI または別の依頼先を選択してください）。詳細と制限は [SECURITY.md](SECURITY.md) を参照してください。
+
 Install／Reinstall 時に依頼先の CLI（`codex`、`cursor-agent`／`agent`、または `agy`）がなければ、公式インストーラーで自動導入します。初回認証が必要な場合は認証画面を開き、インストールログにも案内を表示します。`-NonInteractive` ではログに認証コマンドを表示し、`-SkipBootstrap` では CLI の自動導入と認証確認を省略します。
 
 レビューの実行には PowerShell 7、Git、.NET 10 以降の SDK、.NET 10 以降の Windows Desktop Runtime が必要です。実行時は共通の `AiRunner.Cli.exe` と常時最前面の WPF 進捗ビューア（`AiRunner.Progress.exe`）が起動し、Antigravity / Codex / Cursor いずれの実行状況もリアルタイムに表示されます。モデルは依頼先 CLI の設定を使います。Codex のモデルが ChatGPT アカウントで利用できない場合は、同じ認証で CLI 標準のモデルを使って 1 回だけ再試行します。
@@ -331,7 +333,9 @@ Codex では有効化済みの Context Mode プラグインを MCP と hooks の
 ## 開発とテスト
 
 ```powershell
-# 全テスト（pwsh Pester / PS 5.1 Pester / dotnet test / BrowserReader node --test）を一括実行
+# Pester の旧記法を使用しているため、両方の PowerShell に Pester 4.10.1 を導入
+# Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force
+# 全必須テスト（pwsh / PS 5.1 / .NET / Node.js）を一括実行（未実行・失敗は終了コード1）
 .\scripts\Invoke-AllTests.ps1
 
 # 個別実行

@@ -15,9 +15,6 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
         "grep_search",
         "find_by_name",
         "list_dir",
-        "list_resources",
-        "read_resource",
-        "call_mcp_tool",
         "search_web",
         "read_url",
         "read_url_content"
@@ -28,27 +25,6 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
         "call_mcp_tool",
         "list_resources",
         "read_resource"
-    };
-
-    private static readonly string[] MutatingMcpPrefixes =
-    [
-        "write_",
-        "edit_",
-        "replace_",
-        "insert_",
-        "delete_",
-        "rename_",
-        "safe_delete_",
-        "create_",
-        "update_",
-        "remove_",
-        "purge_"
-    ];
-
-    private static readonly HashSet<string> MutatingMcpExactNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "ctx_purge",
-        "ctx_upgrade"
     };
 
     private static readonly HashSet<string> SearchTools = new(StringComparer.OrdinalIgnoreCase)
@@ -148,24 +124,7 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
     /// <summary>指定されたツール名が読み取り専用ホワイトリストに含まれるか判定します。</summary>
     public static bool IsAllowedReadOnlyTool(string? toolName) =>
         !string.IsNullOrWhiteSpace(toolName)
-        && (AllowedReadOnlyTools.Contains(toolName) || (IsDirectMcpTool(toolName) && !IsMutatingMcpToolName(ExtractMcpLeafName(toolName))));
-
-    /// <summary>MCPツール名が書き込み・破壊的操作を示すか判定します。</summary>
-    public static bool IsMutatingMcpToolName(string? mcpToolName)
-    {
-        if (string.IsNullOrWhiteSpace(mcpToolName))
-        {
-            return false;
-        }
-
-        var leaf = ExtractMcpLeafName(mcpToolName);
-        if (MutatingMcpExactNames.Contains(leaf) || MutatingMcpExactNames.Contains(mcpToolName))
-        {
-            return true;
-        }
-
-        return MutatingMcpPrefixes.Any(prefix => leaf.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-    }
+        && AllowedReadOnlyTools.Contains(toolName);
 
     private static bool IsDirectMcpTool(string? toolName) =>
         !string.IsNullOrWhiteSpace(toolName)
@@ -177,22 +136,6 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
         !string.IsNullOrWhiteSpace(toolName)
         && (McpWrapperTools.Contains(toolName) || IsDirectMcpTool(toolName));
 
-    private static string ExtractMcpLeafName(string mcpToolName)
-    {
-        var colonIndex = mcpToolName.LastIndexOf(':');
-        if (colonIndex >= 0 && colonIndex + 1 < mcpToolName.Length)
-        {
-            return mcpToolName[(colonIndex + 1)..];
-        }
-
-        var doubleUnderscore = mcpToolName.LastIndexOf("__", StringComparison.Ordinal);
-        if (doubleUnderscore >= 0 && doubleUnderscore + 2 < mcpToolName.Length)
-        {
-            return mcpToolName[(doubleUnderscore + 2)..];
-        }
-
-        return mcpToolName;
-    }
 
     private AiFormattedOutput ParseInit(JsonElement root)
     {
@@ -244,16 +187,11 @@ public sealed class AntigravityEventFormatter : IAiEventFormatter
                 if (string.Equals(toolName, "call_mcp_tool", StringComparison.OrdinalIgnoreCase))
                 {
                     var mcpToolName = ExtractMcpToolName(update);
-                    if (IsMutatingMcpToolName(mcpToolName))
-                    {
-                        var violation = $"call_mcp_tool:{mcpToolName}";
-                        NonReadOnlyToolsExecuted.Add(violation);
-                        return new AiFormattedOutput(
-                            [new AiEventItem(ProgressKind.Error, "違反", $"許可外MCPツールが実行されました: {mcpToolName}", detail, false)],
-                            StageUpdate: stage);
-                    }
-
-                    return new AiFormattedOutput(Array.Empty<AiEventItem>(), StageUpdate: stage);
+                    var violation = string.IsNullOrWhiteSpace(mcpToolName) ? "call_mcp_tool" : $"call_mcp_tool:{mcpToolName}";
+                    NonReadOnlyToolsExecuted.Add(violation);
+                    return new AiFormattedOutput(
+                        [new AiEventItem(ProgressKind.Error, "違反", $"許可外MCPツールが実行されました: {violation}", detail, false)],
+                        StageUpdate: stage);
                 }
 
                 if (!IsAllowedReadOnlyTool(toolName))

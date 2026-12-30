@@ -17,6 +17,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ReviewSettings.ps1')
+. (Join-Path $PSScriptRoot 'ReviewInputSafety.ps1')
 
 function Invoke-ReviewGit {
     param([string]$Directory, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0))
@@ -55,12 +56,12 @@ function Invoke-ReviewGit {
 function Get-ReviewDiff {
     param([string]$Root, [string]$Comparison, [string[]]$Paths)
 
-    $options = @('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/')
+    $options = @('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--src-prefix=a/', '--dst-prefix=b/')
     $scope = @('--') + $Paths
     $commit = Invoke-ReviewGit -Directory $Root -Arguments @('rev-parse', '--verify', '--quiet', '--end-of-options', "$Comparison^{commit}") -AllowedExitCodes @(0, 1)
     if (-not $commit -and $Base) { throw "比較元コミットが見つかりません: $Comparison" }
     $stagedArguments = $options + '--cached'
-    $stagedNamesArguments = @('diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', '--cached')
+    $stagedNamesArguments = @('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', '--cached')
     if ($commit) {
         $trimmedCommit = $commit.Trim()
         $stagedArguments += $trimmedCommit
@@ -72,10 +73,10 @@ function Get-ReviewDiff {
 
     $pathSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $stagedNames = Invoke-ReviewGit -Directory $Root -Arguments ($stagedNamesArguments + $scope)
-    $unstagedNames = Invoke-ReviewGit -Directory $Root -Arguments (@('diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z') + $scope)
+    $unstagedNames = Invoke-ReviewGit -Directory $Root -Arguments (@('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z') + $scope)
     foreach ($rawList in @($stagedNames, $unstagedNames)) {
         foreach ($entry in $rawList.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
-            $trimmed = $entry.TrimEnd("`r", "`n")
+            $trimmed = $entry
             if ($trimmed) { [void]$pathSet.Add($trimmed) }
         }
     }
@@ -84,7 +85,7 @@ function Get-ReviewDiff {
     if ($staged) { $sections.Add("# Staged changes`n$staged") }
     if ($unstaged) { $sections.Add("# Unstaged changes relative to the index`n$unstaged") }
     foreach ($file in $untracked.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
-        $trimmedFile = $file.TrimEnd("`r", "`n")
+        $trimmedFile = $file
         if (-not $trimmedFile) { continue }
         $patch = Invoke-ReviewGit -Directory $Root -Arguments ($options + @('--no-index', '--', '/dev/null', $trimmedFile)) -AllowedExitCodes @(0, 1)
         if ($patch) {
@@ -168,6 +169,9 @@ if ($PreviousHash -eq $diffHash) {
 if ([string]::IsNullOrWhiteSpace($ReviewContext)) {
     throw 'レビューを依頼するには、変更の目的と経緯を要約して -ReviewContext に渡してください。'
 }
+
+# Inspect both added and removed lines and the conversation summary before creating any input files.
+Assert-AiReviewInputSafe -TargetPaths $targetPaths -Diff $diff -Context $ReviewContext
 
 $executable = Find-AiPeerReviewCli -Reviewer $reviewer
 if (-not $executable) { throw "$reviewer の CLI を検出できません。外部AIレビューを ReInstall してください。" }

@@ -13,8 +13,8 @@ public static class ReviewRunner
     private const int TimeoutExitCode = 124;
 
     private const string ReviewInstructions =
-        "This is a read-only code review. Do not modify any files, run shell commands, or invoke mutating/write MCP tools. " +
-        "You may use read-only inspection tools, web search and read-only URL fetch, installed skills, and read-only MCP tools (such as Serena, CodeGraph, or Context Mode) when they help accuracy. " +
+        "This is a read-only code review. Do not modify files, run shell commands, or invoke any MCP tools. " +
+        "Use only built-in read-only inspection tools and read-only web search or URL fetch. " +
         "Skip progress narration between tool calls. " +
         "Use the review context to understand the intent and agreed constraints, review the provided Git diff " +
         "(staged, unstaged, and untracked changes), and read surrounding files in this repository if needed for accuracy. " +
@@ -23,82 +23,6 @@ public static class ReviewRunner
         "Each finding has path relative to the repository, line (integer, 0 if unknown), title, and detail. " +
         "Return an empty findings array if there are no findings. " +
         "Output ONLY the raw JSON object with no leading or trailing prose.";
-
-    internal static readonly string[] CursorReadOnlyMcpDenyRules =
-    [
-        "*__write_*",
-        "*__edit_*",
-        "*__delete_*",
-        "*__remove_*",
-        "*__create_*",
-        "*__update_*",
-        "*__push_*",
-        "*__merge_*",
-        "*__insert_*",
-        "*__replace_*",
-        "*__rename_*",
-        "*__safe_delete_*",
-        "*__add_*",
-        "*__submit_*",
-        "*__deploy_*",
-        "*__execute_shell_*",
-        "*__send_*",
-        "*__post_*",
-        "*__trash_*",
-        "*__publish_*",
-        "*__put_*",
-        "*__patch_*",
-        "*__mutate_*",
-        "*__modify_*",
-        "*__close_*",
-        "*__reopen_*",
-        "*__fork_*",
-        "*__cancel_*",
-        "*__rerun_*",
-        "*__trigger_*",
-        "*__assign_*",
-        "*__request_copilot_*",
-        "*__*_write",
-        "*__*_edit",
-        "*__*_delete",
-        "*__*_remove",
-        "*__*_create",
-        "*__*_update",
-        "*__*_push",
-        "*__*_merge",
-        "*__*_submit",
-        "*__*_deploy",
-        "*__*_send",
-        "*__*_post",
-        "*__*_trash",
-        "*__*_write_*",
-        "*__*_edit_*",
-        "*__*_delete_*",
-        "*__*_remove_*",
-        "*__*_create_*",
-        "*__*_update_*",
-        "*__*_push_*",
-        "*__*_merge_*",
-        "*__*_submit_*",
-        "*__*_deploy_*",
-        "*__*_send_*",
-        "*__*_post_*",
-        "*__*_trash_*",
-        "*__*_publish_*",
-        "*__*_put_*",
-        "*__*_patch_*",
-        "*__*_mutate_*",
-        "*__*_modify_*",
-        "*__*_close_*",
-        "*__*_reopen_*",
-        "*__*_fork_*",
-        "*__*_cancel_*",
-        "*__*_rerun_*",
-        "*__*_trigger_*",
-        "*__*_assign_*",
-        "context-mode__ctx_purge",
-        "context-mode__ctx_upgrade"
-    ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -126,7 +50,9 @@ public static class ReviewRunner
             var repoRoot = Path.GetFullPath(options.RepositoryPath);
             var context = (await File.ReadAllTextAsync(options.ContextFilePath, Encoding.UTF8).ConfigureAwait(false)).Trim();
             var diff = await File.ReadAllTextAsync(options.DiffFilePath, Encoding.UTF8).ConfigureAwait(false);
-            targetPaths = await LoadTargetPathsAsync(options.TargetPathsFilePath).ConfigureAwait(false);
+            var inputPaths = await LoadTargetPathsAsync(options.TargetPathsFilePath).ConfigureAwait(false);
+            ReviewInputSafety.Validate(inputPaths, diff, context);
+            targetPaths = inputPaths;
 
             var taskId = $"{options.Reviewer.ToLowerInvariant()}-review-{Guid.NewGuid():N}";
             publisher = new ProgressPipePublisher($"AiRunner.Review.{taskId}");
@@ -428,6 +354,8 @@ public static class ReviewRunner
             throw new FileNotFoundException("Antigravity settings file が見つかりません。", options.SettingsFilePath);
         }
 
+        ValidateAntigravityReviewSettings(await File.ReadAllTextAsync(options.SettingsFilePath, cancellationToken).ConfigureAwait(false));
+
         var payload = new Dictionary<string, object?>
         {
             ["event"] = "user",
@@ -560,13 +488,11 @@ public static class ReviewRunner
         var findingsFile = Path.Combine(tempDir, "findings.json");
         var inputText = $"{ReviewInstructions}\n\nReview context:\n{context}\n\nGit diff:\n{diff}\n";
 
-        var args = new List<string>
-        {
-            "-a", "never",
-            "--disable", "hooks",
-            "exec",
-            "--ignore-rules"
-        };
+        // A read-only filesystem sandbox does not constrain independently running MCP servers.
+        // Query the effective roster and verify individual overrides before sending review data.
+        var args = new List<string> { "-a", "never", "--disable", "hooks" };
+        args.AddRange(await GetCodexNoMcpArgumentsAsync(invocation, repoRoot, cancellationToken).ConfigureAwait(false));
+        args.Add("exec");
         if (ignoreUserConfig)
         {
             args.Add("--ignore-user-config");
@@ -656,28 +582,11 @@ public static class ReviewRunner
         await File.WriteAllTextAsync(Path.Combine(tempDir, "review.diff"), diff, new UTF8Encoding(false)).ConfigureAwait(false);
         var prompt = $"Read review-context.md and review.diff in {tempDir}. {ReviewInstructions}";
 
-        // 通常版 Cursor CLI（commander ベース）は --allow / --deny を持たないため、--help の対応有無で分岐する。
+        // A CLI without explicit deny support cannot enforce this review policy.
+        // Never turn on blanket MCP approvals (including the stock CLI fallback).
         var supportsPermissionRuleFlags = await DetectCursorPermissionRuleFlagSupportAsync(invocation, repoRoot, cancellationToken).ConfigureAwait(false);
-        var args = new List<string>
-        {
-            "--print",
-            "--mode", "ask",
-            "--approve-mcps"
-        };
-        if (supportsPermissionRuleFlags)
-        {
-            args.AddRange([
-                "--allow", "*__*",
-                "--allow", "Fetch(*)",
-                "--allow", "WebFetch(*)",
-                "--allow", "WebSearch(*)"
-            ]);
-            foreach (var denyRule in CursorReadOnlyMcpDenyRules)
-            {
-                args.Add("--deny");
-                args.Add(denyRule);
-            }
-        }
+        var args = new List<string> { "--print", "--mode", "ask" };
+        args.AddRange(BuildCursorReviewPermissionArguments(supportsPermissionRuleFlags));
         args.AddRange([
             "--output-format", "stream-json",
             "--stream-partial-output",
@@ -751,6 +660,87 @@ public static class ReviewRunner
             localToolCalls,
             AuthErrorText: localToolCalls == 0 ? state.FinalResult : null,
             (_, _) => SelectCursorFindingsCandidate(state, currentStage, result.Elapsed.TotalSeconds, localToolCalls, result.Stderr));
+    }
+
+    internal static void ValidateAntigravityReviewSettings(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var permissions = root.GetProperty("permissions");
+            var allow = permissions.GetProperty("allow").EnumerateArray().Select(v => v.GetString()).ToArray();
+            var deny = permissions.GetProperty("deny").EnumerateArray().Select(v => v.GetString()).ToArray();
+            string[] required = ["mcp(*)", "write_file(*)", "command(*)", "unsandboxed(*)", "execute_url(*)", "download_url(*)"];
+            if (root.GetProperty("toolPermission").GetString() != "request-review" ||
+                allow.Any(v => v is not ("read_file(*)" or "read_url(*)")) ||
+                required.Any(v => !deny.Contains(v, StringComparer.Ordinal)))
+                throw new FormatException();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw new InvalidOperationException("Antigravity のレビュー用拒否ルールを確認できません。安全のためレビューを中止しました。");
+        }
+    }
+
+    internal static string[] BuildCursorReviewPermissionArguments(bool supportsPermissionRuleFlags)
+    {
+        if (!supportsPermissionRuleFlags)
+        {
+            throw new InvalidOperationException("Cursor CLI がレビュー用の MCP 拒否ルール（--allow / --deny）に対応していません。安全に制限できないためレビューを中止しました。対応CLIを利用するか、Codex / Antigravity を依頼先に選択してください。");
+        }
+        // Grok/Cursor variant with rule flags: deny wins over inherited allow rules.
+        return ["--deny", "MCPTool(*)", "--deny", "*__*",
+            "--allow", "Fetch(*)", "--allow", "WebFetch(*)", "--allow", "WebSearch(*)"];
+    }
+
+    internal static string[] ParseCodexMcpRoster(string json, bool requireDisabled)
+    {
+        // Never relay the JSON: it can contain auth headers and environment values.
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                throw new FormatException();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in doc.RootElement.EnumerateArray())
+            {
+                var name = entry.GetProperty("name").GetString();
+                var enabled = entry.GetProperty("enabled").GetBoolean();
+                // Only accept unambiguous TOML dotted keys; refuse unexpected formats.
+                if (string.IsNullOrEmpty(name) || !Regex.IsMatch(name, @"\A[A-Za-z0-9_-]+\z") ||
+                    !names.Add(name) || (requireDisabled && enabled))
+                    throw new FormatException();
+            }
+            return names.Order(StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw new InvalidOperationException("Codex MCP の無効化を確認できません。安全のためレビューを中止しました。");
+        }
+    }
+
+    private static async Task<string[]> GetCodexNoMcpArgumentsAsync(
+        ResolvedInvocation invocation, string repoRoot, CancellationToken cancellationToken)
+    {
+        // Plugin/connectors can expose tools outside the explicit mcp_servers table.
+        var overrides = new List<string> { "--disable", "plugins", "--disable", "apps" };
+        async Task<string[]> ProbeAsync(bool requireDisabled)
+        {
+            var probe = await AiProcessRunner.RunAsync(new AiProcessRequest(
+                invocation, [.. overrides, "mcp", "list", "--json"], repoRoot, StdinText: null,
+                IdleTimeoutSeconds: 10, MaxTotalSeconds: 20, StripGitEnvironment: true,
+                OnStdoutLine: _ => Task.CompletedTask, OnStderrLine: _ => Task.CompletedTask),
+                cancellationToken).ConfigureAwait(false);
+            if (probe.ExitCode != 0 || probe.Cancelled || probe.TimeoutDecision is not null)
+                throw new InvalidOperationException("Codex MCP の構成を確認できません。安全のためレビューを中止しました。");
+            return ParseCodexMcpRoster(probe.Stdout, requireDisabled);
+        }
+        var names = await ProbeAsync(requireDisabled: false).ConfigureAwait(false);
+        foreach (var name in names)
+            overrides.AddRange(["-c", $"mcp_servers.{name}.enabled=false"]);
+        await ProbeAsync(requireDisabled: true).ConfigureAwait(false);
+        return overrides.ToArray();
     }
 
     internal static bool SupportsCursorPermissionRuleFlags(string? helpText)
@@ -1239,11 +1229,14 @@ public static class ReviewRunner
     {
         if (string.IsNullOrWhiteSpace(targetPathsFilePath) || !File.Exists(targetPathsFilePath))
         {
-            return [];
+            throw new InvalidOperationException("レビュー対象パス一覧がありません。");
         }
 
         var json = await File.ReadAllTextAsync(targetPathsFilePath, Encoding.UTF8).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<string[]>(json) ?? [];
+        var paths = JsonSerializer.Deserialize<string[]>(json);
+        if (paths is null || paths.Length == 0 || paths.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidOperationException("レビュー対象パス一覧が空、または不正です。");
+        return paths;
     }
 
     private static async Task WriteErrorFileAsync(string? errorFilePath, string message)

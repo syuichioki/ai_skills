@@ -32,11 +32,11 @@ public sealed class AntigravityEventFormatterTests
         Assert.Equal("serena / find_symbol", mcpEvent.Detail);
 
         var mcpDone = formatter.ParseStdout("""{"event":"step_update","step_update":{"step_type":"tool","tool_name":"call_mcp_tool","state":"DONE","tool_info":{"parameters":{"ServerName":"serena","ToolName":"find_symbol"}}}}""");
-        Assert.Empty(mcpDone.Events);
-        Assert.Empty(formatter.NonReadOnlyToolsExecuted);
+        Assert.Equal(ProgressKind.Error, Assert.Single(mcpDone.Events).Kind);
+        Assert.Contains("call_mcp_tool:find_symbol", formatter.NonReadOnlyToolsExecuted);
 
         var denied = formatter.ParseStdout("""{"event":"step_update","step_update":{"step_type":"tool","tool_name":"write_file","state":"ERROR"}}""");
-        Assert.Empty(formatter.NonReadOnlyToolsExecuted);
+        Assert.Single(formatter.NonReadOnlyToolsExecuted);
         Assert.Equal(ProgressKind.Warning, Assert.Single(denied.Events).Kind);
 
         var delta = formatter.ParseStdout("""{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"{\"summary\":\"ok\""}}""");
@@ -67,7 +67,9 @@ public sealed class AntigravityEventFormatterTests
     [InlineData("replace_content")]
     [InlineData("rename_symbol")]
     [InlineData("write_memory")]
-    public void ParseStdout_FlagsMutatingMcpToolWhenDone(string mcpToolName)
+    [InlineData("find_symbol")]
+    [InlineData("get_and_send")]
+    public void ParseStdout_FlagsAnyMcpToolWhenDone(string mcpToolName)
     {
         var formatter = new AntigravityEventFormatter();
 

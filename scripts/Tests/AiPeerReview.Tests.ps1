@@ -130,6 +130,12 @@ if ($name -eq 'agy') {
     $diff = $request.message.content[2].text
 }
 elseif ($name -eq 'codex') {
+    if ($args -contains 'mcp' -and $args -contains 'list') {
+        if ($args -notcontains 'plugins' -or $args -notcontains 'apps') { throw 'Missing Codex feature restrictions' }
+        $enabled = $args -notcontains 'mcp_servers.test_server.enabled=false'
+        ConvertTo-Json -InputObject @(@{ name = 'test_server'; enabled = $enabled }) -Compress
+        exit 0
+    }
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $payload = [Console]::In.ReadToEnd()
     if (-not $payload.Contains('Review context:') -or -not $payload.Contains('Git diff:')) {
@@ -185,7 +191,7 @@ switch ($name) {
         }
         if ($args -contains '--search') { throw 'Codex review must not rely on root --search flag for exec' }
         if ($args -notcontains 'read-only') { throw 'Missing Codex read-only sandbox' }
-        if ($args -contains 'mcp_servers={}') { throw 'Codex must keep MCP servers enabled during read-only review' }
+        if ($args -notcontains 'mcp_servers.test_server.enabled=false') { throw 'Codex must disable each configured MCP server' }
         if ($args -notcontains '--json') { throw 'Missing Codex --json stream flag' }
         if ($args[-1] -ne '-') { throw 'Codex must read prompt from stdin via -' }
         $outputIndex = [Array]::IndexOf($args, '--output-last-message')
@@ -198,7 +204,7 @@ switch ($name) {
     }
     'cursor-agent' {
         if ($args -notcontains 'ask') { throw 'Missing Cursor Ask mode' }
-        if ($args -notcontains '--approve-mcps') { throw 'Cursor review must pass --approve-mcps to enable MCP tools' }
+        if ($args -contains '--approve-mcps') { throw 'Cursor must not auto-approve MCPs' }
         $allowRules = @()
         for ($i = 0; $i -lt $args.Length - 1; $i++) {
             if ($args[$i] -eq '--allow') { $allowRules += $args[$i + 1] }
@@ -208,25 +214,13 @@ switch ($name) {
             if ($args[$i] -eq '--deny') { $denyRules += $args[$i + 1] }
         }
         if ($env:AI_PEER_REVIEW_CURSOR_HELP_MODE -eq 'stock') {
-            if ($args -contains '--allow' -or $args -contains '--deny') {
-                throw 'Stock Cursor CLI must not receive unsupported --allow/--deny flags'
-            }
+            throw 'Unsupported Cursor must not start a review'
         }
-        else {
-            foreach ($requiredAllow in @('*__*', 'Fetch(*)', 'WebFetch(*)', 'WebSearch(*)')) {
-                if ($allowRules -notcontains $requiredAllow) {
-                    throw "Cursor review is missing required allow rule: $requiredAllow"
-                }
-            }
-            foreach ($requiredDeny in @('*__write_*', '*__replace_*', '*__*_write', '*__send_*', 'context-mode__ctx_purge')) {
-                if ($denyRules -notcontains $requiredDeny) {
-                    throw "Cursor review is missing required MCP deny rule: $requiredDeny"
-                }
-            }
+        if ($allowRules -contains '*__*' -or $denyRules -notcontains '*__*' -or $denyRules -notcontains 'MCPTool(*)') {
+            throw 'Missing default-deny MCP rules'
         }
         $promptArg = [string]$args[-1]
-        if ($promptArg.Contains('invoke any MCP tools')) { throw 'Cursor review prompt must not forbid MCP tools' }
-        if (-not $promptArg.Contains('read-only MCP tools')) { throw 'Cursor review prompt must permit read-only MCP tools' }
+        if (-not $promptArg.Contains('invoke any MCP tools')) { throw 'Review prompt must forbid MCP tools' }
         if ($args -notcontains 'stream-json') { throw 'Missing Cursor stream-json output format' }
         $wsIndex = [Array]::IndexOf($args, '--workspace')
         if ($wsIndex -lt 0 -or -not [string]::Equals([IO.Path]::GetFullPath($args[$wsIndex + 1]), $expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -256,14 +250,14 @@ switch ($name) {
         $settings = Get-Content -LiteralPath $args[($settingsIndex + 1)] -Raw | ConvertFrom-Json
         if ($settings.permissions.allow -notcontains 'read_file(*)' -or
             $settings.permissions.allow -notcontains 'read_url(*)' -or
-            $settings.permissions.allow -notcontains 'mcp(*)' -or
-            $settings.permissions.deny -contains 'mcp(*)' -or
+            $settings.permissions.allow -contains 'mcp(*)' -or
+            $settings.permissions.deny -notcontains 'mcp(*)' -or
             $settings.permissions.deny -contains 'read_url(*)' -or
             $settings.permissions.deny -notcontains 'execute_url(*)' -or
             $settings.permissions.deny -notcontains 'download_url(*)' -or
             $settings.permissions.deny -notcontains 'write_file(*)' -or
             $settings.permissions.deny -notcontains 'command(*)') {
-            throw 'Missing Antigravity read-only permission limits, read_url allow rule, or MCP allow rule'
+            throw 'Missing Antigravity read-only permission limits, read_url allow rule, or MCP deny rule'
         }
         @{ event = 'init'; init = @{ tools = @('read_file', 'run_command'); cwd = $cwd } } | ConvertTo-Json -Depth 5 -Compress
         @{ event = 'step_update'; step_update = @{ step_type = 'tool'; tool_name = 'read_file'; state = 'ACTIVE' } } | ConvertTo-Json -Depth 5 -Compress
@@ -316,9 +310,10 @@ switch ($name) {
             $oldHelpMode = $env:AI_PEER_REVIEW_CURSOR_HELP_MODE
             try {
                 $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = 'stock'
-                $stockCursor = & $runner @inputs -Source Codex -Path @('tracked.txt') -Base HEAD -ReviewContext $reviewContext | ConvertFrom-Json
-                $stockCursor.status | Should Be 'reviewed'
-                $stockCursor.reviewer | Should Be 'Cursor'
+                $stockFailure = $null
+                try { & $runner @inputs -Source Codex -Path @('tracked.txt') -Base HEAD -ReviewContext $reviewContext }
+                catch { $stockFailure = $_.Exception.Message }
+                $stockFailure | Should Match 'MCP 拒否ルール'
             }
             finally { $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = $oldHelpMode }
             $missingContext = $null
@@ -340,7 +335,7 @@ switch ($name) {
             [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Antigravity')
             $oldUnexpectedTool = $env:AI_PEER_REVIEW_UNEXPECTED_TOOL
             try {
-                foreach ($toolName in @('write_file', 'edit_file', 'run_command')) {
+                foreach ($toolName in @('write_file', 'edit_file', 'run_command', 'call_mcp_tool')) {
                     $env:AI_PEER_REVIEW_UNEXPECTED_TOOL = $toolName
                     $toolFailure = $null
                     try { & $runner @inputs -Source Codex -ReviewContext $updatedContext }
@@ -497,6 +492,7 @@ $finding = @{ summary = "effort=$seen"; findings = @() } | ConvertTo-Json -Compr
         [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Codex')
         $fixture = @'
 $ErrorActionPreference = 'Stop'
+if ($args -contains 'mcp' -and $args -contains 'list') { Write-Output '[]'; exit 0 }
 if ($args -notcontains '--ignore-user-config') {
     [Console]::Out.WriteLine('{"type":"turn.failed","error":{"message":"model is not supported when using Codex with a ChatGPT account {\"subreason\":\"model_not_in_accessible_catalog\"}"}}')
     exit 1

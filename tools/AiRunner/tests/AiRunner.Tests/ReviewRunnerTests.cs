@@ -341,66 +341,37 @@ public sealed class ReviewRunnerTests
     }
 
     [Fact]
-    public void CursorReadOnlyMcpDenyRules_BlockMutatingToolsAndAllowReadOnlyTools()
+    public void CursorPermissions_DenyAllMcpAndNeverAutoApprove()
     {
-        static bool MatchesGlob(string pattern, string value)
-        {
-            var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*") + "$";
-            return System.Text.RegularExpressions.Regex.IsMatch(value, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        }
+        var args = ReviewRunner.BuildCursorReviewPermissionArguments(true);
+        Assert.Contains("MCPTool(*)", args);
+        Assert.Contains("*__*", args);
+        Assert.DoesNotContain("--approve-mcps", args);
+        Assert.Equal("--deny", args[Array.IndexOf(args, "*__*") - 1]);
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.BuildCursorReviewPermissionArguments(false));
+    }
 
-        string[] readOnlyTools =
-        [
-            "codegraph__codegraph_explore",
-            "context-mode__ctx_execute",
-            "context-mode__ctx_batch",
-            "context-mode__ctx_index",
-            "context-mode__ctx_search",
-            "context-mode__ctx_resume",
-            "context-mode__ctx_stats",
-            "context-mode__ctx_doctor",
-            "serena__find_symbol",
-            "serena__find_referencing_symbols",
-            "serena__get_symbols_overview",
-            "context7__query-docs",
-            "github__issue_read",
-            "github__get_file_contents",
-            "browser-reader__browser_get_text",
-            "browser-reader__browser_list_tabs"
-        ];
-        foreach (var tool in readOnlyTools)
-        {
-            Assert.DoesNotContain(ReviewRunner.CursorReadOnlyMcpDenyRules, rule => MatchesGlob(rule, tool));
-        }
+    [Fact]
+    public void CodexMcpRoster_RequiresDisabledServersAndDoesNotExposeConfig()
+    {
+        const string configured = """[{"name":"github","enabled":true},{"name":"serena","enabled":false}]""";
+        Assert.Equal(new[] { "github", "serena" }, ReviewRunner.ParseCodexMcpRoster(configured, false));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ParseCodexMcpRoster(configured, true));
+        Assert.Equal(new[] { "github" }, ReviewRunner.ParseCodexMcpRoster("""[{"name":"github","enabled":false}]""", true));
+        Assert.Empty(ReviewRunner.ParseCodexMcpRoster("[]", true));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ParseCodexMcpRoster("[{}]", false));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ParseCodexMcpRoster("{}", false));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ParseCodexMcpRoster("""[{"name":"bad.key","enabled":false}]""", true));
+    }
 
-        string[] mutatingTools =
-        [
-            "serena__replace_content",
-            "serena__insert_after_symbol",
-            "serena__rename_symbol",
-            "serena__safe_delete_symbol",
-            "serena__write_memory",
-            "serena__edit_memory",
-            "serena__delete_memory",
-            "serena__execute_shell_command",
-            "github__issue_write",
-            "github__pull_request_review_write",
-            "github__sub_issue_write",
-            "github__close_issue",
-            "slack__send_message",
-            "slack__slack_send_message",
-            "user-Slack__slack_send_message",
-            "gmail__gmail_send_email",
-            "mail__mail_trash_email",
-            "mail__trash_email",
-            "forum__post_reply",
-            "context-mode__ctx_purge",
-            "context-mode__ctx_upgrade"
-        ];
-        foreach (var tool in mutatingTools)
-        {
-            Assert.Contains(ReviewRunner.CursorReadOnlyMcpDenyRules, rule => MatchesGlob(rule, tool));
-        }
+    [Fact]
+    public void AntigravitySettings_RequireAllDeniesAndNoMcpAllow()
+    {
+        const string safe = """{"toolPermission":"request-review","permissions":{"allow":["read_file(*)","read_url(*)"],"deny":["mcp(*)","write_file(*)","command(*)","unsandboxed(*)","execute_url(*)","download_url(*)"]}}""";
+        ReviewRunner.ValidateAntigravityReviewSettings(safe);
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ValidateAntigravityReviewSettings(safe.Replace("mcp(*)", "mcp(specific)")));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ValidateAntigravityReviewSettings(safe.Replace("read_url(*)", "mcp(*)")));
+        Assert.Throws<InvalidOperationException>(() => ReviewRunner.ValidateAntigravityReviewSettings("{}"));
     }
 
     [Theory]
