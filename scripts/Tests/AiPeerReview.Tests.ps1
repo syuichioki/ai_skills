@@ -519,4 +519,99 @@ exit 0
         }
         finally { $env:PATH = $oldPath }
     }
+
+    It 'splits large diffs for Cursor into <=800-line chunks with review-index.md and gates optional flags on --help' {
+        $runner = Join-Path $repositoryRoot 'tools/AiPeerReview/Invoke-AiPeerReview.ps1'
+        $gitRoot = Join-Path $TestDrive 'git-cursor-split'
+        $profile = Join-Path $TestDrive 'profile-cursor-split'
+        $cliPath = Join-Path $TestDrive 'cli-cursor-split'
+        New-Item -ItemType Directory -Path $gitRoot, $profile, $cliPath | Out-Null
+        & git -C $gitRoot init --quiet
+        & git -C $gitRoot config core.autocrlf false
+        [IO.File]::WriteAllText((Join-Path $gitRoot 'init.txt'), "init`n")
+        & git -C $gitRoot add init.txt
+        & git -C $gitRoot -c user.name=Test -c user.email=test@example.invalid commit --quiet -m Initial
+
+        # 6 ファイル x 210 行 = 1,260 行超の差分（800 行上限で必ず分割される）
+        for ($i = 1; $i -le 6; $i++) {
+            $lines = 1..210 | ForEach-Object { "file-$i line-$_" }
+            [IO.File]::WriteAllText((Join-Path $gitRoot "part-$i.txt"), (($lines -join "`n") + "`n"))
+        }
+        [IO.File]::WriteAllText((Join-Path $profile 'reviewer.txt'), 'Cursor')
+
+        $fixture = @'
+$ErrorActionPreference = 'Stop'
+if ($args -contains '--help') {
+    if ($env:AI_PEER_REVIEW_CURSOR_HELP_MODE -eq 'stock') {
+        Write-Output 'Usage: cursor-agent [options] [prompt]'
+        Write-Output '  --print  Print response and exit'
+        Write-Output '  --mode <mode>  Execution mode'
+        Write-Output '  --approve-mcps  Auto-approve MCP servers'
+    }
+    else {
+        Write-Output 'Usage: grok [OPTIONS] [PROMPT]'
+        Write-Output '  --allow <RULE>  Permission allow rule'
+        Write-Output '  --deny <RULE>   Permission deny rule'
+        Write-Output '  --no-memory     Disable memory'
+        Write-Output '  --no-subagents  Disable subagents'
+        Write-Output '  --rules <RULES> Extra rules'
+    }
+    exit 0
+}
+$addDirIndex = [Array]::IndexOf($args, '--add-dir')
+if ($addDirIndex -lt 0) { throw 'Missing --add-dir' }
+$inputDir = $args[$addDirIndex + 1]
+$indexFile = Join-Path $inputDir 'review-index.md'
+if (-not (Test-Path -LiteralPath $indexFile -PathType Leaf)) { throw 'Missing review-index.md' }
+$indexText = [IO.File]::ReadAllText($indexFile)
+for ($i = 1; $i -le 6; $i++) {
+    if (-not $indexText.Contains("part-$i.txt")) { throw "review-index.md missing part-$i.txt" }
+}
+$diffsDir = Join-Path $inputDir 'diffs'
+if (-not (Test-Path -LiteralPath $diffsDir -PathType Container)) { throw 'Missing diffs directory for large diff' }
+$chunkFiles = @(Get-ChildItem -LiteralPath $diffsDir -Filter 'part-*.diff' | Sort-Object Name)
+if ($chunkFiles.Count -lt 2) { throw "Expected at least 2 chunk files, got $($chunkFiles.Count)" }
+foreach ($chunk in $chunkFiles) {
+    $lineCount = @(Get-Content -LiteralPath $chunk.FullName).Count
+    if ($lineCount -gt 800) { throw "$($chunk.Name) exceeded 800 lines: $lineCount" }
+}
+$promptArg = [string]$args[-1]
+if (-not $promptArg.Contains('review-index.md')) { throw 'Prompt missing review-index.md instruction' }
+if (-not $promptArg.Contains('split diff file(s)')) { throw 'Prompt missing split diff instruction' }
+if (-not $promptArg.Contains('do not read the unsplit review.diff')) { throw 'Prompt must instruct not to read unsplit review.diff' }
+if ($env:AI_PEER_REVIEW_CURSOR_HELP_MODE -eq 'stock') {
+    foreach ($flag in @('--allow', '--deny', '--no-memory', '--no-subagents', '--rules')) {
+        if ($args -contains $flag) { throw "Stock Cursor CLI must not receive $flag" }
+    }
+}
+else {
+    foreach ($flag in @('--allow', '--deny', '--no-memory', '--no-subagents', '--rules')) {
+        if ($args -notcontains $flag) { throw "Grok-backed Cursor CLI must receive $flag" }
+    }
+}
+$finding = @{ summary = "split-ok:$($chunkFiles.Count)"; findings = @() } | ConvertTo-Json -Compress
+@{ type = 'system'; subtype = 'init'; model = 'test-cursor' } | ConvertTo-Json -Compress
+@{ type = 'assistant'; message = @{ content = @(@{ text = $finding }) } } | ConvertTo-Json -Depth 6 -Compress
+@{ type = 'result'; subtype = 'success'; is_error = $false; result = $finding } | ConvertTo-Json -Compress
+'@
+        [IO.File]::WriteAllText((Join-Path $cliPath 'cursor-agent.ps1'), $fixture)
+        $oldPath = $env:PATH
+        $oldHelpMode = $env:AI_PEER_REVIEW_CURSOR_HELP_MODE
+        try {
+            $env:PATH = $cliPath + [IO.Path]::PathSeparator + $oldPath
+            $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = 'grok'
+            $grokResult = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'large split diff grok test' -TimeoutSeconds 30 -NoProgressViewer | ConvertFrom-Json
+            $grokResult.status | Should Be 'reviewed'
+            $grokResult.summary | Should Match '^split-ok:'
+
+            $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = 'stock'
+            $stockResult = & $runner -Source Codex -SkillDirectory $profile -RepositoryPath $gitRoot -ReviewContext 'large split diff stock test' -TimeoutSeconds 30 -NoProgressViewer | ConvertFrom-Json
+            $stockResult.status | Should Be 'reviewed'
+            $stockResult.summary | Should Match '^split-ok:'
+        }
+        finally {
+            $env:PATH = $oldPath
+            $env:AI_PEER_REVIEW_CURSOR_HELP_MODE = $oldHelpMode
+        }
+    }
 }
